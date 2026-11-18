@@ -5,7 +5,11 @@ public interface DisputeBackendPort {
 
     BackendResponse listDisputes(String traceparent);
 
+    BackendResponse getDispute(String caseId, String traceparent);
+
     BackendResponse fileDispute(String requestBody, String idempotencyKey, String traceparent);
+
+    BackendResponse transitionState(String caseId, String requestBody, String traceparent);
 
     record BackendResponse(int statusCode, String contentType, String body) {}
 }

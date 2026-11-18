@@ -33,6 +33,7 @@ management:
 
 diq:
   service:
-    environment: local
+    environment: ${DIQ_ENVIRONMENT:local}
   gateway:
     dispute-service-url: ${DIQ_DISPUTE_SERVICE_URL:http://localhost:8082}
+    rate-limit-per-minute: ${DIQ_GATEWAY_RATE_LIMIT_PER_MINUTE:600}

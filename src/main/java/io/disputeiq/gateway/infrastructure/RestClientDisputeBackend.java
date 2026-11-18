@@ -28,9 +28,21 @@ public class RestClientDisputeBackend implements DisputeBackendPort {
                 .headers(
                         headers -> {
                             headers.set(CorrelationHeaders.TENANT_ID, verifiedTenant);
-                            if (traceparent != null && !traceparent.isBlank()) {
-                                headers.set(CorrelationHeaders.TRACEPARENT, traceparent);
-                            }
+                            addIfPresent(headers, CorrelationHeaders.TRACEPARENT, traceparent);
+                        })
+                .exchange((req, res) -> toBackendResponse(res));
+    }
+
+    @Override
+    public BackendResponse getDispute(String caseId, String traceparent) {
+        String verifiedTenant = TenantContext.require().toString();
+        return restClient
+                .get()
+                .uri("/api/v1/disputes/{caseId}", caseId)
+                .headers(
+                        headers -> {
+                            headers.set(CorrelationHeaders.TENANT_ID, verifiedTenant);
+                            addIfPresent(headers, CorrelationHeaders.TRACEPARENT, traceparent);
                         })
                 .exchange((req, res) -> toBackendResponse(res));
     }
@@ -46,15 +58,35 @@ public class RestClientDisputeBackend implements DisputeBackendPort {
                 .headers(
                         headers -> {
                             headers.set(CorrelationHeaders.TENANT_ID, verifiedTenant);
-                            if (idempotencyKey != null && !idempotencyKey.isBlank()) {
-                                headers.set(CorrelationHeaders.IDEMPOTENCY_KEY, idempotencyKey);
-                            }
-                            if (traceparent != null && !traceparent.isBlank()) {
-                                headers.set(CorrelationHeaders.TRACEPARENT, traceparent);
-                            }
+                            addIfPresent(
+                                    headers, CorrelationHeaders.IDEMPOTENCY_KEY, idempotencyKey);
+                            addIfPresent(headers, CorrelationHeaders.TRACEPARENT, traceparent);
                         })
                 .body(requestBody)
                 .exchange((req, res) -> toBackendResponse(res));
+    }
+
+    @Override
+    public BackendResponse transitionState(String caseId, String requestBody, String traceparent) {
+        String verifiedTenant = TenantContext.require().toString();
+        return restClient
+                .patch()
+                .uri("/api/v1/disputes/{caseId}/state", caseId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .headers(
+                        headers -> {
+                            headers.set(CorrelationHeaders.TENANT_ID, verifiedTenant);
+                            addIfPresent(headers, CorrelationHeaders.TRACEPARENT, traceparent);
+                        })
+                .body(requestBody)
+                .exchange((req, res) -> toBackendResponse(res));
+    }
+
+    private static void addIfPresent(
+            org.springframework.http.HttpHeaders headers, String name, String value) {
+        if (value != null && !value.isBlank()) {
+            headers.set(name, value);
+        }
     }
 
     private static BackendResponse toBackendResponse(

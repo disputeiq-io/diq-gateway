@@ -1,22 +1,77 @@
 package io.disputeiq.gateway.infrastructure;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.disputeiq.platform.idempotency.IdempotencyStore;
+import io.disputeiq.platform.idempotency.InMemoryIdempotencyStore;
+import io.disputeiq.platform.ratelimit.TenantRateLimiter;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.Map;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
 
-/** Configures stateless OAuth2 JWT verification and JWT-to-TenantContext binding at the edge. */
+/** Configures stateless OAuth2 JWT verification, tenant scope binding, and rate limiting. */
 @Configuration
 public class GatewaySecurityConfig {
 
+    private static final String ALPHA_TENANT = "11111111-1111-1111-1111-111111111111";
+    private static final String BETA_TENANT = "22222222-2222-2222-2222-222222222222";
+
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http, ObjectMapper objectMapper)
+    public IdempotencyStore idempotencyStore(Clock clock) {
+        return new InMemoryIdempotencyStore(clock);
+    }
+
+    @Bean
+    public TenantRateLimiter tenantRateLimiter() {
+        return new TenantRateLimiter();
+    }
+
+    @Bean
+    public JwtDecoder jwtDecoder(
+            @Value("${spring.security.oauth2.resourceserver.jwt.jwk-set-uri}") String jwkSetUri,
+            TemplateConfig.ServiceProperties serviceProperties) {
+        NimbusJwtDecoder remoteDecoder = NimbusJwtDecoder.withJwkSetUri(jwkSetUri).build();
+        if (!"local".equalsIgnoreCase(serviceProperties.environment())) {
+            return remoteDecoder;
+        }
+        return token ->
+                switch (token) {
+                    case "dev-token-alpha" ->
+                            buildLocalJwt(
+                                    token, "analyst.alpha@issuer-alpha.example", ALPHA_TENANT);
+                    case "dev-token-beta" ->
+                            buildLocalJwt(token, "analyst.beta@acquirer-beta.example", BETA_TENANT);
+                    case "dev-token-simulator" ->
+                            buildLocalJwt(
+                                    token, "network-simulator@issuer-alpha.example", ALPHA_TENANT);
+                    default -> remoteDecoder.decode(token);
+                };
+    }
+
+    @Bean
+    public SecurityFilterChain securityFilterChain(
+            HttpSecurity http,
+            ObjectMapper objectMapper,
+            TenantRateLimiter rateLimiter,
+            GatewayProperties properties,
+            Clock clock)
             throws Exception {
+        JwtTenantContextFilter tenantFilter = new JwtTenantContextFilter(objectMapper);
+        TenantRateLimitFilter rateLimitFilter =
+                new TenantRateLimitFilter(
+                        rateLimiter, properties.rateLimitPerMinute(), clock, objectMapper);
+
         return http.csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(
                         session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -29,9 +84,18 @@ public class GatewaySecurityConfig {
                                         .anyRequest()
                                         .denyAll())
                 .oauth2ResourceServer(oauth2 -> oauth2.jwt(Customizer.withDefaults()))
-                .addFilterAfter(
-                        new JwtTenantContextFilter(objectMapper),
-                        BearerTokenAuthenticationFilter.class)
+                .addFilterAfter(tenantFilter, BearerTokenAuthenticationFilter.class)
+                .addFilterAfter(rateLimitFilter, JwtTenantContextFilter.class)
+                .build();
+    }
+
+    private static Jwt buildLocalJwt(String tokenValue, String subject, String tenantId) {
+        return Jwt.withTokenValue(tokenValue)
+                .header("alg", "none")
+                .subject(subject)
+                .claims(claims -> claims.putAll(Map.of("tenant_id", tenantId)))
+                .issuedAt(Instant.now())
+                .expiresAt(Instant.now().plusSeconds(3600))
                 .build();
     }
 }

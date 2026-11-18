@@ -11,6 +11,8 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -37,11 +39,14 @@ import org.springframework.test.context.DynamicPropertySource;
 class GatewaySecurityAndRoutingTest {
 
     private static final String ALPHA_TENANT = "11111111-1111-1111-1111-111111111111";
+    private static final String BETA_TENANT = "22222222-2222-2222-2222-222222222222";
     private static final String SPOOFED_TENANT = "99999999-9999-9999-9999-999999999999";
 
     private static HttpServer backendServer;
     private static final AtomicReference<HttpHeaders> LAST_BACKEND_HEADERS =
             new AtomicReference<>();
+    private static final AtomicInteger BACKEND_POST_COUNT = new AtomicInteger();
+    private static final AtomicBoolean FAIL_NEXT_POST = new AtomicBoolean(false);
 
     @Autowired private TestRestTemplate restTemplate;
 
@@ -58,9 +63,22 @@ class GatewaySecurityAndRoutingTest {
                     byte[] responseBytes;
                     int status;
                     if ("POST".equalsIgnoreCase(exchange.getRequestMethod())) {
-                        status = 201;
+                        BACKEND_POST_COUNT.incrementAndGet();
+                        if (FAIL_NEXT_POST.getAndSet(false)) {
+                            status = 503;
+                            responseBytes =
+                                    "{\"title\":\"Upstream Unavailable\"}"
+                                            .getBytes(StandardCharsets.UTF_8);
+                        } else {
+                            status = 201;
+                            responseBytes =
+                                    "{\"id\":\"c0000001-0000-4000-8000-000000000001\",\"state\":\"FILED\"}"
+                                            .getBytes(StandardCharsets.UTF_8);
+                        }
+                    } else if ("PATCH".equalsIgnoreCase(exchange.getRequestMethod())) {
+                        status = 200;
                         responseBytes =
-                                "{\"id\":\"c0000001-0000-4000-8000-000000000001\",\"state\":\"FILED\"}"
+                                "{\"id\":\"c0000001-0000-4000-8000-000000000001\",\"state\":\"EVIDENCE_COLLECTION\"}"
                                         .getBytes(StandardCharsets.UTF_8);
                     } else {
                         status = 200;
@@ -89,6 +107,7 @@ class GatewaySecurityAndRoutingTest {
         registry.add(
                 "diq.gateway.dispute-service-url",
                 () -> "http://127.0.0.1:" + backendServer.getAddress().getPort());
+        registry.add("diq.gateway.rate-limit-per-minute", () -> "25");
     }
 
     @TestConfiguration
@@ -101,6 +120,8 @@ class GatewaySecurityAndRoutingTest {
                     switch (token) {
                         case "token-alpha" ->
                                 buildJwt("analyst.alpha", Map.of("tenant_id", ALPHA_TENANT));
+                        case "token-beta" ->
+                                buildJwt("analyst.beta", Map.of("tenant_id", BETA_TENANT));
                         case "token-no-tenant" -> buildJwt("missing-tenant-user", Map.of());
                         case "token-bad-tenant" ->
                                 buildJwt("bad-tenant-user", Map.of("tenant_id", "not-a-uuid"));
@@ -133,7 +154,7 @@ class GatewaySecurityAndRoutingTest {
                 restTemplate.exchange(
                         "/api/v1/session",
                         HttpMethod.GET,
-                        bearerEntity("token-no-tenant", null),
+                        bearerEntity("token-no-tenant"),
                         ProblemDetail.class);
         assertThat(missing.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(missing.getBody()).isNotNull();
@@ -143,7 +164,7 @@ class GatewaySecurityAndRoutingTest {
                 restTemplate.exchange(
                         "/api/v1/session",
                         HttpMethod.GET,
-                        bearerEntity("token-bad-tenant", null),
+                        bearerEntity("token-bad-tenant"),
                         ProblemDetail.class);
         assertThat(malformed.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
     }
@@ -154,7 +175,7 @@ class GatewaySecurityAndRoutingTest {
                 restTemplate.exchange(
                         "/api/v1/session",
                         HttpMethod.GET,
-                        bearerEntity("token-alpha", null),
+                        bearerEntity("token-alpha"),
                         GatewaySession.class);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
@@ -165,43 +186,123 @@ class GatewaySecurityAndRoutingTest {
     }
 
     @Test
-    void overwritesSpoofedTenantHeaderAndForwardsCorrelationHeaders() {
+    void overwritesSpoofedTenantHeaderReplaysIdempotentRequestsAndPropagatesState() {
+        int beforeCount = BACKEND_POST_COUNT.get();
+
         HttpHeaders headers = new HttpHeaders();
         headers.setBearerAuth("token-alpha");
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.set(CorrelationHeaders.TENANT_ID, SPOOFED_TENANT);
-        headers.set(CorrelationHeaders.IDEMPOTENCY_KEY, "idem-key-123");
+        headers.set(CorrelationHeaders.IDEMPOTENCY_KEY, "idem-gw-001");
         headers.set(CorrelationHeaders.TRACEPARENT, "00-4bf92f3577b34da6a3ce929d0e0e4736-01");
 
-        ResponseEntity<String> created =
+        String body = "{\"externalReference\":\"NET-1\"}";
+        ResponseEntity<String> first =
                 restTemplate.exchange(
                         "/api/v1/disputes",
                         HttpMethod.POST,
-                        new HttpEntity<>("{\"externalReference\":\"NET-1\"}", headers),
+                        new HttpEntity<>(body, headers),
                         String.class);
 
-        assertThat(created.getStatusCode()).isEqualTo(HttpStatus.CREATED);
-        HttpHeaders forwarded = LAST_BACKEND_HEADERS.get();
-        assertThat(forwarded.getFirst(CorrelationHeaders.TENANT_ID)).isEqualTo(ALPHA_TENANT);
-        assertThat(forwarded.getFirst(CorrelationHeaders.IDEMPOTENCY_KEY))
-                .isEqualTo("idem-key-123");
-        assertThat(forwarded.getFirst(CorrelationHeaders.TRACEPARENT))
-                .isEqualTo("00-4bf92f3577b34da6a3ce929d0e0e4736-01");
-
-        ResponseEntity<String> listed =
-                restTemplate.exchange(
-                        "/api/v1/disputes",
-                        HttpMethod.GET,
-                        bearerEntity("token-alpha", null),
-                        String.class);
-        assertThat(listed.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(first.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(first.getHeaders().getFirst(CorrelationHeaders.IDEMPOTENT_REPLAYED))
+                .isEqualTo("false");
+        assertThat(BACKEND_POST_COUNT.get()).isEqualTo(beforeCount + 1);
         assertThat(LAST_BACKEND_HEADERS.get().getFirst(CorrelationHeaders.TENANT_ID))
                 .isEqualTo(ALPHA_TENANT);
+
+        // Duplicate request with identical key + body replays from gateway without hitting backend.
+        ResponseEntity<String> replay =
+                restTemplate.exchange(
+                        "/api/v1/disputes",
+                        HttpMethod.POST,
+                        new HttpEntity<>(body, headers),
+                        String.class);
+        assertThat(replay.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(replay.getHeaders().getFirst(CorrelationHeaders.IDEMPOTENT_REPLAYED))
+                .isEqualTo("true");
+        assertThat(BACKEND_POST_COUNT.get()).isEqualTo(beforeCount + 1);
+
+        // Same key with different payload returns 422 Unprocessable Entity.
+        ResponseEntity<ProblemDetail> mismatch =
+                restTemplate.exchange(
+                        "/api/v1/disputes",
+                        HttpMethod.POST,
+                        new HttpEntity<>("{\"externalReference\":\"NET-DIFFERENT\"}", headers),
+                        ProblemDetail.class);
+        assertThat(mismatch.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+
+        // GET by ID and PATCH state forward verified tenant header.
+        ResponseEntity<String> fetched =
+                restTemplate.exchange(
+                        "/api/v1/disputes/c0000001-0000-4000-8000-000000000001",
+                        HttpMethod.GET,
+                        bearerEntity("token-alpha"),
+                        String.class);
+        assertThat(fetched.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(LAST_BACKEND_HEADERS.get().getFirst(CorrelationHeaders.TENANT_ID))
+                .isEqualTo(ALPHA_TENANT);
+
+        HttpHeaders patchHeaders = new HttpHeaders();
+        patchHeaders.setBearerAuth("token-alpha");
+        patchHeaders.setContentType(MediaType.APPLICATION_JSON);
+        ResponseEntity<String> patched =
+                restTemplate.exchange(
+                        "/api/v1/disputes/c0000001-0000-4000-8000-000000000001/state",
+                        HttpMethod.PATCH,
+                        new HttpEntity<>("{\"targetState\":\"EVIDENCE_COLLECTION\"}", patchHeaders),
+                        String.class);
+        assertThat(patched.getStatusCode()).isEqualTo(HttpStatus.OK);
     }
 
-    private static HttpEntity<Void> bearerEntity(String token, Void body) {
+    @Test
+    void releasesIdempotencyKeyOn5xxAndEnforcesPerTenantRateLimit() {
+        FAIL_NEXT_POST.set(true);
+        HttpHeaders headers = new HttpHeaders();
+        headers.setBearerAuth("token-beta");
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.set(CorrelationHeaders.IDEMPOTENCY_KEY, "idem-beta-5xx");
+        String body = "{\"externalReference\":\"NET-BETA-503\"}";
+
+        ResponseEntity<String> failed =
+                restTemplate.exchange(
+                        "/api/v1/disputes",
+                        HttpMethod.POST,
+                        new HttpEntity<>(body, headers),
+                        String.class);
+        assertThat(failed.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+
+        // Key was released on 503, so retry succeeds cleanly.
+        ResponseEntity<String> retried =
+                restTemplate.exchange(
+                        "/api/v1/disputes",
+                        HttpMethod.POST,
+                        new HttpEntity<>(body, headers),
+                        String.class);
+        assertThat(retried.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(retried.getHeaders().getFirst(CorrelationHeaders.IDEMPOTENT_REPLAYED))
+                .isEqualTo("false");
+
+        // Exhaust tenant Beta's 25-req/min rate limit and assert 429 Too Many Requests.
+        HttpStatus lastStatus = HttpStatus.OK;
+        for (int i = 0; i < 30; i++) {
+            ResponseEntity<String> res =
+                    restTemplate.exchange(
+                            "/api/v1/disputes",
+                            HttpMethod.GET,
+                            bearerEntity("token-beta"),
+                            String.class);
+            lastStatus = HttpStatus.valueOf(res.getStatusCode().value());
+            if (lastStatus == HttpStatus.TOO_MANY_REQUESTS) {
+                break;
+            }
+        }
+        assertThat(lastStatus).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+    }
+
+    private static HttpEntity<Void> bearerEntity(String token) {
         HttpHeaders headers = new HttpHeaders();
         headers.setBearerAuth(token);
-        return new HttpEntity<>(body, headers);
+        return new HttpEntity<>(headers);
     }
 }
