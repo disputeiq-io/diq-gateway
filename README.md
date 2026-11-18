@@ -8,5 +8,5 @@ Edge gateway, JWT tenant resolution, per-tenant rate limits, and idempotency
 ## Verify
 
 ```powershell
-.\mvnw.cmd verify
+.\gradlew.bat check
 ```

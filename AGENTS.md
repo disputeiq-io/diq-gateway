@@ -5,6 +5,6 @@
 - **Backing Store**: Redis / Valkey
 - **Publishes**: None
 - **Consumes**: None
-- **Verification**: `.\mvnw.cmd verify`
+- **Verification**: `.\gradlew.bat check`
 
 Follow `.agents/skills/disputeiq-engineering/SKILL.md`.
