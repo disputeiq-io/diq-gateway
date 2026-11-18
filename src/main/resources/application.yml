@@ -36,4 +36,6 @@ diq:
     environment: ${DIQ_ENVIRONMENT:local}
   gateway:
     dispute-service-url: ${DIQ_DISPUTE_SERVICE_URL:http://localhost:8082}
+    document-service-url: ${DIQ_DOCUMENT_SERVICE_URL:http://localhost:8083}
+    notification-service-url: ${DIQ_NOTIFICATION_SERVICE_URL:http://localhost:8086}
     rate-limit-per-minute: ${DIQ_GATEWAY_RATE_LIMIT_PER_MINUTE:600}

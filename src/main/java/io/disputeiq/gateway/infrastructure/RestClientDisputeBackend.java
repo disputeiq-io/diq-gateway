@@ -48,6 +48,20 @@ public class RestClientDisputeBackend implements DisputeBackendPort {
     }
 
     @Override
+    public BackendResponse listCaseEvents(String caseId, String traceparent) {
+        String verifiedTenant = TenantContext.require().toString();
+        return restClient
+                .get()
+                .uri("/api/v1/disputes/{caseId}/events", caseId)
+                .headers(
+                        headers -> {
+                            headers.set(CorrelationHeaders.TENANT_ID, verifiedTenant);
+                            addIfPresent(headers, CorrelationHeaders.TRACEPARENT, traceparent);
+                        })
+                .exchange((req, res) -> toBackendResponse(res));
+    }
+
+    @Override
     public BackendResponse fileDispute(
             String requestBody, String idempotencyKey, String traceparent) {
         String verifiedTenant = TenantContext.require().toString();

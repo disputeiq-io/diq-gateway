@@ -67,6 +67,17 @@ public class GatewayDisputeProxyController {
                 disputeBackend.getDispute(caseId, traceparent));
     }
 
+    @GetMapping(
+            path = "/{caseId}/events",
+            produces = {MediaType.APPLICATION_JSON_VALUE, MediaType.APPLICATION_PROBLEM_JSON_VALUE})
+    public ResponseEntity<String> listCaseEvents(
+            @PathVariable String caseId,
+            @RequestHeader(value = CorrelationHeaders.TRACEPARENT, required = false)
+                    String traceparent) {
+        return RestClientDisputeBackend.toResponseEntity(
+                disputeBackend.listCaseEvents(caseId, traceparent));
+    }
+
     @PostMapping(
             consumes = MediaType.APPLICATION_JSON_VALUE,
             produces = {MediaType.APPLICATION_JSON_VALUE, MediaType.APPLICATION_PROBLEM_JSON_VALUE})

@@ -7,6 +7,8 @@ public interface DisputeBackendPort {
 
     BackendResponse getDispute(String caseId, String traceparent);
 
+    BackendResponse listCaseEvents(String caseId, String traceparent);
+
     BackendResponse fileDispute(String requestBody, String idempotencyKey, String traceparent);
 
     BackendResponse transitionState(String caseId, String requestBody, String traceparent);

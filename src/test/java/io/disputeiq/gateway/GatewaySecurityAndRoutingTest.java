@@ -92,6 +92,54 @@ class GatewaySecurityAndRoutingTest {
                         os.write(responseBytes);
                     }
                 });
+        backendServer.createContext(
+                "/api/v1/documents",
+                exchange -> {
+                    HttpHeaders captured = new HttpHeaders();
+                    exchange.getRequestHeaders().forEach(captured::addAll);
+                    LAST_BACKEND_HEADERS.set(captured);
+
+                    byte[] responseBytes =
+                            "{\"items\":[],\"maskedPanCount\":1}".getBytes(StandardCharsets.UTF_8);
+                    exchange.getResponseHeaders().add("Content-Type", "application/json");
+                    if ("POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+                        exchange.getResponseHeaders()
+                                .add(CorrelationHeaders.IDEMPOTENT_REPLAYED, "false");
+                        exchange.sendResponseHeaders(201, responseBytes.length);
+                    } else {
+                        exchange.sendResponseHeaders(200, responseBytes.length);
+                    }
+                    try (OutputStream os = exchange.getResponseBody()) {
+                        os.write(responseBytes);
+                    }
+                });
+        backendServer.createContext(
+                "/api/v1/notifications",
+                exchange -> {
+                    HttpHeaders captured = new HttpHeaders();
+                    exchange.getRequestHeaders().forEach(captured::addAll);
+                    LAST_BACKEND_HEADERS.set(captured);
+
+                    if (exchange.getRequestURI().getPath().endsWith("/stream")) {
+                        byte[] sseBytes =
+                                "event:connected\ndata:{\"tenantId\":\"alpha\"}\n\n"
+                                        .getBytes(StandardCharsets.UTF_8);
+                        exchange.getResponseHeaders().add("Content-Type", "text/event-stream");
+                        exchange.sendResponseHeaders(200, sseBytes.length);
+                        try (OutputStream os = exchange.getResponseBody()) {
+                            os.write(sseBytes);
+                        }
+                        return;
+                    }
+                    byte[] responseBytes =
+                            "{\"items\":[],\"status\":\"PROCESSED\"}"
+                                    .getBytes(StandardCharsets.UTF_8);
+                    exchange.getResponseHeaders().add("Content-Type", "application/json");
+                    exchange.sendResponseHeaders(200, responseBytes.length);
+                    try (OutputStream os = exchange.getResponseBody()) {
+                        os.write(responseBytes);
+                    }
+                });
         backendServer.start();
     }
 
@@ -106,6 +154,12 @@ class GatewaySecurityAndRoutingTest {
     static void registerBackendUrl(DynamicPropertyRegistry registry) {
         registry.add(
                 "diq.gateway.dispute-service-url",
+                () -> "http://127.0.0.1:" + backendServer.getAddress().getPort());
+        registry.add(
+                "diq.gateway.document-service-url",
+                () -> "http://127.0.0.1:" + backendServer.getAddress().getPort());
+        registry.add(
+                "diq.gateway.notification-service-url",
                 () -> "http://127.0.0.1:" + backendServer.getAddress().getPort());
         registry.add("diq.gateway.rate-limit-per-minute", () -> "25");
     }
@@ -253,6 +307,59 @@ class GatewaySecurityAndRoutingTest {
                         new HttpEntity<>("{\"targetState\":\"EVIDENCE_COLLECTION\"}", patchHeaders),
                         String.class);
         assertThat(patched.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        ResponseEntity<String> events =
+                restTemplate.exchange(
+                        "/api/v1/disputes/c0000001-0000-4000-8000-000000000001/events",
+                        HttpMethod.GET,
+                        bearerEntity("token-alpha"),
+                        String.class);
+        assertThat(events.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        ResponseEntity<String> docExtract =
+                restTemplate.exchange(
+                        "/api/v1/documents/extract",
+                        HttpMethod.POST,
+                        new HttpEntity<>("{\"rawText\":\"ok\"}", headers),
+                        String.class);
+        assertThat(docExtract.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(docExtract.getHeaders().getFirst(CorrelationHeaders.IDEMPOTENT_REPLAYED))
+                .isEqualTo("false");
+        assertThat(LAST_BACKEND_HEADERS.get().getFirst(CorrelationHeaders.TENANT_ID))
+                .isEqualTo(ALPHA_TENANT);
+
+        ResponseEntity<String> docsList =
+                restTemplate.exchange(
+                        "/api/v1/documents?caseId=c0000001-0000-4000-8000-000000000001",
+                        HttpMethod.GET,
+                        bearerEntity("token-alpha"),
+                        String.class);
+        assertThat(docsList.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        ResponseEntity<String> timeline =
+                restTemplate.exchange(
+                        "/api/v1/notifications/timeline?caseId=c0000001-0000-4000-8000-000000000001",
+                        HttpMethod.GET,
+                        bearerEntity("token-alpha"),
+                        String.class);
+        assertThat(timeline.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        ResponseEntity<String> dlqReplay =
+                restTemplate.exchange(
+                        "/api/v1/notifications/dlq/dlq-1/replay",
+                        HttpMethod.POST,
+                        bearerEntity("token-alpha"),
+                        String.class);
+        assertThat(dlqReplay.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        ResponseEntity<String> sse =
+                restTemplate.exchange(
+                        "/api/v1/notifications/stream",
+                        HttpMethod.GET,
+                        bearerEntity("token-alpha"),
+                        String.class);
+        assertThat(sse.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(sse.getBody()).contains("event:connected");
     }
 
     @Test
