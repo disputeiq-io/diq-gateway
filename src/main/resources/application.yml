@@ -6,6 +6,11 @@ spring:
       enabled: true
   lifecycle:
     timeout-per-shutdown-phase: 20s
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: ${KEYCLOAK_JWK_SET_URI:http://localhost:8180/realms/disputeiq/protocol/openid-connect/certs}
 
 server:
   port: 8080
@@ -29,3 +34,5 @@ management:
 diq:
   service:
     environment: local
+  gateway:
+    dispute-service-url: ${DIQ_DISPUTE_SERVICE_URL:http://localhost:8082}
