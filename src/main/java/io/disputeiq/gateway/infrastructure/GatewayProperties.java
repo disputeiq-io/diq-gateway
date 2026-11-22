@@ -7,6 +7,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public record GatewayProperties(
         String disputeServiceUrl,
         String documentServiceUrl,
+        String knowledgeServiceUrl,
+        String agentServiceUrl,
         String notificationServiceUrl,
         int rateLimitPerMinute) {
 
@@ -16,6 +18,12 @@ public record GatewayProperties(
         }
         if (documentServiceUrl == null || documentServiceUrl.isBlank()) {
             documentServiceUrl = "http://localhost:8083";
+        }
+        if (knowledgeServiceUrl == null || knowledgeServiceUrl.isBlank()) {
+            knowledgeServiceUrl = "http://localhost:8084";
+        }
+        if (agentServiceUrl == null || agentServiceUrl.isBlank()) {
+            agentServiceUrl = "http://localhost:8085";
         }
         if (notificationServiceUrl == null || notificationServiceUrl.isBlank()) {
             notificationServiceUrl = "http://localhost:8086";

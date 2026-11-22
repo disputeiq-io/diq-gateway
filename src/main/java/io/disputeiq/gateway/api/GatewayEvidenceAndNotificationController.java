@@ -105,6 +105,52 @@ public class GatewayEvidenceAndNotificationController {
                         "POST", pathAndQuery(request), body, traceparent));
     }
 
+    @GetMapping(
+            path = {"/knowledge", "/knowledge/**"},
+            produces = {MediaType.APPLICATION_JSON_VALUE, MediaType.APPLICATION_PROBLEM_JSON_VALUE})
+    public ResponseEntity<String> getKnowledge(
+            HttpServletRequest request,
+            @RequestHeader(value = CorrelationHeaders.TRACEPARENT, required = false)
+                    String traceparent) {
+        return RestClientDownstreamProxy.toResponseEntity(
+                downstreamProxy.forwardKnowledge("GET", pathAndQuery(request), null, traceparent));
+    }
+
+    @PostMapping(
+            path = {"/knowledge/**"},
+            produces = {MediaType.APPLICATION_JSON_VALUE, MediaType.APPLICATION_PROBLEM_JSON_VALUE})
+    public ResponseEntity<String> postKnowledge(
+            HttpServletRequest request,
+            @RequestBody(required = false) String body,
+            @RequestHeader(value = CorrelationHeaders.TRACEPARENT, required = false)
+                    String traceparent) {
+        return RestClientDownstreamProxy.toResponseEntity(
+                downstreamProxy.forwardKnowledge("POST", pathAndQuery(request), body, traceparent));
+    }
+
+    @GetMapping(
+            path = {"/agent", "/agent/**"},
+            produces = {MediaType.APPLICATION_JSON_VALUE, MediaType.APPLICATION_PROBLEM_JSON_VALUE})
+    public ResponseEntity<String> getAgent(
+            HttpServletRequest request,
+            @RequestHeader(value = CorrelationHeaders.TRACEPARENT, required = false)
+                    String traceparent) {
+        return RestClientDownstreamProxy.toResponseEntity(
+                downstreamProxy.forwardAgent("GET", pathAndQuery(request), null, traceparent));
+    }
+
+    @PostMapping(
+            path = {"/agent/**"},
+            produces = {MediaType.APPLICATION_JSON_VALUE, MediaType.APPLICATION_PROBLEM_JSON_VALUE})
+    public ResponseEntity<String> postAgent(
+            HttpServletRequest request,
+            @RequestBody(required = false) String body,
+            @RequestHeader(value = CorrelationHeaders.TRACEPARENT, required = false)
+                    String traceparent) {
+        return RestClientDownstreamProxy.toResponseEntity(
+                downstreamProxy.forwardAgent("POST", pathAndQuery(request), body, traceparent));
+    }
+
     private static String pathAndQuery(HttpServletRequest request) {
         String query = request.getQueryString();
         return (query == null || query.isBlank())

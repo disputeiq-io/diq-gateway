@@ -24,12 +24,16 @@ import org.springframework.web.client.RestClient;
 public class RestClientDownstreamProxy implements DownstreamProxyPort {
 
     private final RestClient documentClient;
+    private final RestClient knowledgeClient;
+    private final RestClient agentClient;
     private final RestClient notificationClient;
     private final String notificationBaseUrl;
     private final HttpClient streamingClient;
 
     public RestClientDownstreamProxy(GatewayProperties properties, RestClient.Builder builder) {
         this.documentClient = builder.baseUrl(properties.documentServiceUrl()).build();
+        this.knowledgeClient = builder.baseUrl(properties.knowledgeServiceUrl()).build();
+        this.agentClient = builder.baseUrl(properties.agentServiceUrl()).build();
         this.notificationClient = builder.baseUrl(properties.notificationServiceUrl()).build();
         this.notificationBaseUrl = stripTrailingSlash(properties.notificationServiceUrl());
         this.streamingClient =
@@ -50,6 +54,18 @@ public class RestClientDownstreamProxy implements DownstreamProxyPort {
     public ProxyResponse forwardNotification(
             String method, String pathAndQuery, String body, String traceparent) {
         return forward(notificationClient, method, pathAndQuery, body, null, traceparent);
+    }
+
+    @Override
+    public ProxyResponse forwardKnowledge(
+            String method, String pathAndQuery, String body, String traceparent) {
+        return forward(knowledgeClient, method, pathAndQuery, body, null, traceparent);
+    }
+
+    @Override
+    public ProxyResponse forwardAgent(
+            String method, String pathAndQuery, String body, String traceparent) {
+        return forward(agentClient, method, pathAndQuery, body, null, traceparent);
     }
 
     @Override

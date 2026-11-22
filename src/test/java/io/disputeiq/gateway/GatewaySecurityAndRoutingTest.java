@@ -140,6 +140,52 @@ class GatewaySecurityAndRoutingTest {
                         os.write(responseBytes);
                     }
                 });
+        backendServer.createContext(
+                "/api/v1/knowledge",
+                exchange -> {
+                    HttpHeaders captured = new HttpHeaders();
+                    exchange.getRequestHeaders().forEach(captured::addAll);
+                    LAST_BACKEND_HEADERS.set(captured);
+
+                    byte[] responseBytes =
+                            "{\"items\":[{\"ruleCode\":\"RULE-VISA-10.4-CE30\"}]}"
+                                    .getBytes(StandardCharsets.UTF_8);
+                    exchange.getResponseHeaders().add("Content-Type", "application/json");
+                    exchange.sendResponseHeaders(
+                            "POST".equalsIgnoreCase(exchange.getRequestMethod())
+                                            && exchange.getRequestURI()
+                                                    .getPath()
+                                                    .endsWith("/sources")
+                                    ? 201
+                                    : 200,
+                            responseBytes.length);
+                    try (OutputStream os = exchange.getResponseBody()) {
+                        os.write(responseBytes);
+                    }
+                });
+        backendServer.createContext(
+                "/api/v1/agent",
+                exchange -> {
+                    HttpHeaders captured = new HttpHeaders();
+                    exchange.getRequestHeaders().forEach(captured::addAll);
+                    LAST_BACKEND_HEADERS.set(captured);
+
+                    byte[] responseBytes =
+                            "{\"decision\":\"RECOMMEND_REPRESENTMENT\",\"groundednessScore\":1.0}"
+                                    .getBytes(StandardCharsets.UTF_8);
+                    exchange.getResponseHeaders().add("Content-Type", "application/json");
+                    exchange.sendResponseHeaders(
+                            "POST".equalsIgnoreCase(exchange.getRequestMethod())
+                                            && exchange.getRequestURI()
+                                                    .getPath()
+                                                    .endsWith("/triage")
+                                    ? 201
+                                    : 200,
+                            responseBytes.length);
+                    try (OutputStream os = exchange.getResponseBody()) {
+                        os.write(responseBytes);
+                    }
+                });
         backendServer.start();
     }
 
@@ -157,6 +203,12 @@ class GatewaySecurityAndRoutingTest {
                 () -> "http://127.0.0.1:" + backendServer.getAddress().getPort());
         registry.add(
                 "diq.gateway.document-service-url",
+                () -> "http://127.0.0.1:" + backendServer.getAddress().getPort());
+        registry.add(
+                "diq.gateway.knowledge-service-url",
+                () -> "http://127.0.0.1:" + backendServer.getAddress().getPort());
+        registry.add(
+                "diq.gateway.agent-service-url",
                 () -> "http://127.0.0.1:" + backendServer.getAddress().getPort());
         registry.add(
                 "diq.gateway.notification-service-url",
@@ -360,6 +412,43 @@ class GatewaySecurityAndRoutingTest {
                         String.class);
         assertThat(sse.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(sse.getBody()).contains("event:connected");
+
+        ResponseEntity<String> knowledgeSearch =
+                restTemplate.exchange(
+                        "/api/v1/knowledge/search",
+                        HttpMethod.POST,
+                        new HttpEntity<>("{\"query\":\"CE 3.0\"}", headers),
+                        String.class);
+        assertThat(knowledgeSearch.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(LAST_BACKEND_HEADERS.get().getFirst(CorrelationHeaders.TENANT_ID))
+                .isEqualTo(ALPHA_TENANT);
+
+        ResponseEntity<String> knowledgeChunks =
+                restTemplate.exchange(
+                        "/api/v1/knowledge/chunks",
+                        HttpMethod.GET,
+                        bearerEntity("token-alpha"),
+                        String.class);
+        assertThat(knowledgeChunks.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        ResponseEntity<String> agentTriage =
+                restTemplate.exchange(
+                        "/api/v1/agent/triage",
+                        HttpMethod.POST,
+                        new HttpEntity<>(
+                                "{\"caseId\":\"c0000001-0000-4000-8000-000000000001\"}", headers),
+                        String.class);
+        assertThat(agentTriage.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(LAST_BACKEND_HEADERS.get().getFirst(CorrelationHeaders.TENANT_ID))
+                .isEqualTo(ALPHA_TENANT);
+
+        ResponseEntity<String> agentRecs =
+                restTemplate.exchange(
+                        "/api/v1/agent/recommendations",
+                        HttpMethod.GET,
+                        bearerEntity("token-alpha"),
+                        String.class);
+        assertThat(agentRecs.getStatusCode()).isEqualTo(HttpStatus.OK);
     }
 
     @Test
