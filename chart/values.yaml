@@ -1,6 +1,6 @@
 replicaCount: 1
 image:
-  repository: ghcr.io/disputeiq-platform/diq-gateway
+  repository: ghcr.io/disputeiq-io/diq-gateway
   tag: "0.1.0"
   pullPolicy: IfNotPresent
 service:
