@@ -10,26 +10,22 @@ public record GatewayProperties(
         String knowledgeServiceUrl,
         String agentServiceUrl,
         String notificationServiceUrl,
+        String simulatorServiceUrl,
         int rateLimitPerMinute) {
 
     public GatewayProperties {
-        if (disputeServiceUrl == null || disputeServiceUrl.isBlank()) {
-            disputeServiceUrl = "http://localhost:8082";
-        }
-        if (documentServiceUrl == null || documentServiceUrl.isBlank()) {
-            documentServiceUrl = "http://localhost:8083";
-        }
-        if (knowledgeServiceUrl == null || knowledgeServiceUrl.isBlank()) {
-            knowledgeServiceUrl = "http://localhost:8084";
-        }
-        if (agentServiceUrl == null || agentServiceUrl.isBlank()) {
-            agentServiceUrl = "http://localhost:8085";
-        }
-        if (notificationServiceUrl == null || notificationServiceUrl.isBlank()) {
-            notificationServiceUrl = "http://localhost:8086";
-        }
+        disputeServiceUrl = defaultIfBlank(disputeServiceUrl, "http://localhost:8082");
+        documentServiceUrl = defaultIfBlank(documentServiceUrl, "http://localhost:8083");
+        knowledgeServiceUrl = defaultIfBlank(knowledgeServiceUrl, "http://localhost:8084");
+        agentServiceUrl = defaultIfBlank(agentServiceUrl, "http://localhost:8085");
+        notificationServiceUrl = defaultIfBlank(notificationServiceUrl, "http://localhost:8086");
+        simulatorServiceUrl = defaultIfBlank(simulatorServiceUrl, "http://localhost:8087");
         if (rateLimitPerMinute <= 0) {
-            rateLimitPerMinute = 600;
+            rateLimitPerMinute = 2400;
         }
+    }
+
+    private static String defaultIfBlank(String value, String fallback) {
+        return (value == null || value.isBlank()) ? fallback : value;
     }
 }

@@ -170,6 +170,18 @@ class GatewaySecurityAndRoutingTest {
                     exchange.getRequestHeaders().forEach(captured::addAll);
                     LAST_BACKEND_HEADERS.set(captured);
 
+                    if (exchange.getRequestURI().getPath().endsWith("/chat/stream")) {
+                        byte[] sseBytes =
+                                "event:citations\ndata:[]\n\nevent:token\ndata:{\"text\":\"Grounded.\"}\n\nevent:done\ndata:{\"groundednessScore\":1.0}\n\n"
+                                        .getBytes(StandardCharsets.UTF_8);
+                        exchange.getResponseHeaders().add("Content-Type", "text/event-stream");
+                        exchange.sendResponseHeaders(200, sseBytes.length);
+                        try (OutputStream os = exchange.getResponseBody()) {
+                            os.write(sseBytes);
+                        }
+                        return;
+                    }
+
                     byte[] responseBytes =
                             "{\"decision\":\"RECOMMEND_REPRESENTMENT\",\"groundednessScore\":1.0}"
                                     .getBytes(StandardCharsets.UTF_8);
@@ -182,6 +194,22 @@ class GatewaySecurityAndRoutingTest {
                                     ? 201
                                     : 200,
                             responseBytes.length);
+                    try (OutputStream os = exchange.getResponseBody()) {
+                        os.write(responseBytes);
+                    }
+                });
+        backendServer.createContext(
+                "/api/v1/simulator",
+                exchange -> {
+                    HttpHeaders captured = new HttpHeaders();
+                    exchange.getRequestHeaders().forEach(captured::addAll);
+                    LAST_BACKEND_HEADERS.set(captured);
+
+                    byte[] responseBytes =
+                            "{\"uniqueDisputes\":5,\"totalAttempts\":20,\"createdOrReplayedSuccesses\":20,\"distinctCaseIdsObserved\":5,\"durationMs\":42,\"executedOnVirtualThreads\":true}"
+                                    .getBytes(StandardCharsets.UTF_8);
+                    exchange.getResponseHeaders().add("Content-Type", "application/json");
+                    exchange.sendResponseHeaders(200, responseBytes.length);
                     try (OutputStream os = exchange.getResponseBody()) {
                         os.write(responseBytes);
                     }
@@ -212,6 +240,9 @@ class GatewaySecurityAndRoutingTest {
                 () -> "http://127.0.0.1:" + backendServer.getAddress().getPort());
         registry.add(
                 "diq.gateway.notification-service-url",
+                () -> "http://127.0.0.1:" + backendServer.getAddress().getPort());
+        registry.add(
+                "diq.gateway.simulator-service-url",
                 () -> "http://127.0.0.1:" + backendServer.getAddress().getPort());
         registry.add("diq.gateway.rate-limit-per-minute", () -> "25");
     }
@@ -449,6 +480,26 @@ class GatewaySecurityAndRoutingTest {
                         bearerEntity("token-alpha"),
                         String.class);
         assertThat(agentRecs.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        ResponseEntity<String> copilotStream =
+                restTemplate.exchange(
+                        "/api/v1/agent/chat/stream",
+                        HttpMethod.POST,
+                        new HttpEntity<>("{\"question\":\"What is missing?\"}", headers),
+                        String.class);
+        assertThat(copilotStream.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(copilotStream.getBody()).contains("event:token");
+        assertThat(LAST_BACKEND_HEADERS.get().getFirst(CorrelationHeaders.TENANT_ID))
+                .isEqualTo(ALPHA_TENANT);
+
+        ResponseEntity<String> simulatorStorm =
+                restTemplate.exchange(
+                        "/api/v1/simulator/duplicate-storm",
+                        HttpMethod.POST,
+                        new HttpEntity<>("{\"uniqueDisputes\":5,\"retriesPerDispute\":4}", headers),
+                        String.class);
+        assertThat(simulatorStorm.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(simulatorStorm.getBody()).contains("\"distinctCaseIdsObserved\":5");
     }
 
     @Test

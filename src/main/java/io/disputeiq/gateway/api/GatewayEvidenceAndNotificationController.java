@@ -139,6 +139,29 @@ public class GatewayEvidenceAndNotificationController {
                 downstreamProxy.forwardAgent("GET", pathAndQuery(request), null, traceparent));
     }
 
+    @PostMapping(path = "/agent/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public ResponseEntity<StreamingResponseBody> streamAgentChat(
+            HttpServletRequest request,
+            @RequestBody String body,
+            @RequestHeader(value = CorrelationHeaders.TRACEPARENT, required = false)
+                    String traceparent) {
+        TenantId verifiedTenant = TenantContext.require();
+        String target = pathAndQuery(request);
+        StreamingResponseBody streamBody =
+                outputStream ->
+                        TenantContext.runWith(
+                                verifiedTenant,
+                                () -> {
+                                    try {
+                                        downstreamProxy.streamAgentChat(
+                                                target, body, traceparent, outputStream);
+                                    } catch (java.io.IOException ex) {
+                                        throw new java.io.UncheckedIOException(ex);
+                                    }
+                                });
+        return ResponseEntity.ok().contentType(MediaType.TEXT_EVENT_STREAM).body(streamBody);
+    }
+
     @PostMapping(
             path = {"/agent/**"},
             produces = {MediaType.APPLICATION_JSON_VALUE, MediaType.APPLICATION_PROBLEM_JSON_VALUE})
@@ -149,6 +172,18 @@ public class GatewayEvidenceAndNotificationController {
                     String traceparent) {
         return RestClientDownstreamProxy.toResponseEntity(
                 downstreamProxy.forwardAgent("POST", pathAndQuery(request), body, traceparent));
+    }
+
+    @PostMapping(
+            path = {"/simulator/**"},
+            produces = {MediaType.APPLICATION_JSON_VALUE, MediaType.APPLICATION_PROBLEM_JSON_VALUE})
+    public ResponseEntity<String> postSimulator(
+            HttpServletRequest request,
+            @RequestBody(required = false) String body,
+            @RequestHeader(value = CorrelationHeaders.TRACEPARENT, required = false)
+                    String traceparent) {
+        return RestClientDownstreamProxy.toResponseEntity(
+                downstreamProxy.forwardSimulator("POST", pathAndQuery(request), body, traceparent));
     }
 
     private static String pathAndQuery(HttpServletRequest request) {

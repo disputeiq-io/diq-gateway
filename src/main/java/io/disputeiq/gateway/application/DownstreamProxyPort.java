@@ -23,7 +23,13 @@ public interface DownstreamProxyPort {
 
     ProxyResponse forwardAgent(String method, String pathAndQuery, String body, String traceparent);
 
+    ProxyResponse forwardSimulator(
+            String method, String pathAndQuery, String body, String traceparent);
+
     void streamNotifications(String pathAndQuery, String traceparent, OutputStream target)
+            throws IOException;
+
+    void streamAgentChat(String pathAndQuery, String body, String traceparent, OutputStream target)
             throws IOException;
 
     record ProxyResponse(

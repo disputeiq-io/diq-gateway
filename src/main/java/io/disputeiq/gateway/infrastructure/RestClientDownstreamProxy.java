@@ -27,7 +27,9 @@ public class RestClientDownstreamProxy implements DownstreamProxyPort {
     private final RestClient knowledgeClient;
     private final RestClient agentClient;
     private final RestClient notificationClient;
+    private final RestClient simulatorClient;
     private final String notificationBaseUrl;
+    private final String agentBaseUrl;
     private final HttpClient streamingClient;
 
     public RestClientDownstreamProxy(GatewayProperties properties, RestClient.Builder builder) {
@@ -35,7 +37,9 @@ public class RestClientDownstreamProxy implements DownstreamProxyPort {
         this.knowledgeClient = builder.baseUrl(properties.knowledgeServiceUrl()).build();
         this.agentClient = builder.baseUrl(properties.agentServiceUrl()).build();
         this.notificationClient = builder.baseUrl(properties.notificationServiceUrl()).build();
+        this.simulatorClient = builder.baseUrl(properties.simulatorServiceUrl()).build();
         this.notificationBaseUrl = stripTrailingSlash(properties.notificationServiceUrl());
+        this.agentBaseUrl = stripTrailingSlash(properties.agentServiceUrl());
         this.streamingClient =
                 HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     }
@@ -69,14 +73,43 @@ public class RestClientDownstreamProxy implements DownstreamProxyPort {
     }
 
     @Override
+    public ProxyResponse forwardSimulator(
+            String method, String pathAndQuery, String body, String traceparent) {
+        return forward(simulatorClient, method, pathAndQuery, body, null, traceparent);
+    }
+
+    @Override
     public void streamNotifications(String pathAndQuery, String traceparent, OutputStream target)
             throws IOException {
-        String verifiedTenant = TenantContext.require().toString();
+        HttpRequest.Builder reqBuilder =
+                HttpRequest.newBuilder().uri(URI.create(notificationBaseUrl + pathAndQuery)).GET();
+        streamSse(reqBuilder, traceparent, target, "Interrupted while streaming notifications");
+    }
+
+    @Override
+    public void streamAgentChat(
+            String pathAndQuery, String body, String traceparent, OutputStream target)
+            throws IOException {
+        String effectiveBody = (body == null || body.isBlank()) ? "{}" : body;
         HttpRequest.Builder reqBuilder =
                 HttpRequest.newBuilder()
-                        .uri(URI.create(notificationBaseUrl + pathAndQuery))
-                        .header(CorrelationHeaders.TENANT_ID, verifiedTenant)
-                        .GET();
+                        .uri(URI.create(agentBaseUrl + pathAndQuery))
+                        .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                        .header(HttpHeaders.ACCEPT, MediaType.TEXT_EVENT_STREAM_VALUE)
+                        .POST(
+                                HttpRequest.BodyPublishers.ofString(
+                                        effectiveBody, StandardCharsets.UTF_8));
+        streamSse(reqBuilder, traceparent, target, "Interrupted while streaming copilot reply");
+    }
+
+    private void streamSse(
+            HttpRequest.Builder reqBuilder,
+            String traceparent,
+            OutputStream target,
+            String interruptedMessage)
+            throws IOException {
+        String verifiedTenant = TenantContext.require().toString();
+        reqBuilder.header(CorrelationHeaders.TENANT_ID, verifiedTenant);
         if (traceparent != null && !traceparent.isBlank()) {
             reqBuilder.header(CorrelationHeaders.TRACEPARENT, traceparent);
         }
@@ -94,7 +127,7 @@ public class RestClientDownstreamProxy implements DownstreamProxyPort {
             }
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new IOException("Interrupted while streaming notifications", ex);
+            throw new IOException(interruptedMessage, ex);
         }
     }
 

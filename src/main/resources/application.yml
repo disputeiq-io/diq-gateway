@@ -40,4 +40,5 @@ diq:
     knowledge-service-url: ${DIQ_KNOWLEDGE_SERVICE_URL:http://localhost:8084}
     agent-service-url: ${DIQ_AGENT_SERVICE_URL:http://localhost:8085}
     notification-service-url: ${DIQ_NOTIFICATION_SERVICE_URL:http://localhost:8086}
-    rate-limit-per-minute: ${DIQ_GATEWAY_RATE_LIMIT_PER_MINUTE:600}
+    simulator-service-url: ${DIQ_SIMULATOR_SERVICE_URL:http://localhost:8087}
+    rate-limit-per-minute: ${DIQ_GATEWAY_RATE_LIMIT_PER_MINUTE:2400}
