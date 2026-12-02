@@ -3,6 +3,7 @@ package io.disputeiq.gateway.infrastructure;
 import io.disputeiq.gateway.application.DisputeBackendPort;
 import io.disputeiq.platform.tenancy.TenantContext;
 import io.disputeiq.platform.web.CorrelationHeaders;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -14,17 +15,26 @@ import org.springframework.web.client.RestClient;
 public class RestClientDisputeBackend implements DisputeBackendPort {
 
     private final RestClient restClient;
+    private final String disputeBaseUrl;
 
     public RestClientDisputeBackend(GatewayProperties properties, RestClient.Builder builder) {
         this.restClient = builder.baseUrl(properties.disputeServiceUrl()).build();
+        this.disputeBaseUrl = stripTrailingSlash(properties.disputeServiceUrl());
     }
 
     @Override
-    public BackendResponse listDisputes(String traceparent) {
+    public BackendResponse listDisputes(String queryString, String traceparent) {
         String verifiedTenant = TenantContext.require().toString();
+        URI targetUri =
+                URI.create(
+                        disputeBaseUrl
+                                + "/api/v1/disputes"
+                                + (queryString != null && !queryString.isBlank()
+                                        ? "?" + queryString
+                                        : ""));
         return restClient
                 .get()
-                .uri("/api/v1/disputes")
+                .uri(targetUri)
                 .headers(
                         headers -> {
                             headers.set(CorrelationHeaders.TENANT_ID, verifiedTenant);
@@ -101,6 +111,10 @@ public class RestClientDisputeBackend implements DisputeBackendPort {
         if (value != null && !value.isBlank()) {
             headers.set(name, value);
         }
+    }
+
+    private static String stripTrailingSlash(String url) {
+        return url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
     }
 
     private static BackendResponse toBackendResponse(

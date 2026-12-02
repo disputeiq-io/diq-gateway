@@ -3,7 +3,7 @@ package io.disputeiq.gateway.application;
 /** Port for forwarding tenant-authenticated dispute API calls to {@code diq-dispute-service}. */
 public interface DisputeBackendPort {
 
-    BackendResponse listDisputes(String traceparent);
+    BackendResponse listDisputes(String queryString, String traceparent);
 
     BackendResponse getDispute(String caseId, String traceparent);
 

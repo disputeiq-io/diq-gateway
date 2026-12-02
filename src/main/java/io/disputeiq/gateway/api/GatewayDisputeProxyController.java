@@ -9,6 +9,7 @@ import io.disputeiq.platform.idempotency.RequestFingerprint;
 import io.disputeiq.platform.tenancy.TenantContext;
 import io.disputeiq.platform.tenancy.TenantId;
 import io.disputeiq.platform.web.CorrelationHeaders;
+import jakarta.servlet.http.HttpServletRequest;
 import java.net.URI;
 import java.time.Clock;
 import java.time.Duration;
@@ -50,10 +51,20 @@ public class GatewayDisputeProxyController {
 
     @GetMapping(
             produces = {MediaType.APPLICATION_JSON_VALUE, MediaType.APPLICATION_PROBLEM_JSON_VALUE})
-    public ResponseEntity<String> listDisputes(
+    public ResponseEntity<?> listDisputes(
+            HttpServletRequest request,
             @RequestHeader(value = CorrelationHeaders.TRACEPARENT, required = false)
                     String traceparent) {
-        return RestClientDisputeBackend.toResponseEntity(disputeBackend.listDisputes(traceparent));
+        try {
+            return RestClientDisputeBackend.toResponseEntity(
+                    disputeBackend.listDisputes(request.getQueryString(), traceparent));
+        } catch (IllegalArgumentException ex) {
+            return problemResponse(
+                    HttpStatus.BAD_REQUEST,
+                    "https://disputeiq.io/errors/invalid-query",
+                    "Invalid Query String",
+                    "Malformed query parameter encoding");
+        }
     }
 
     @GetMapping(
