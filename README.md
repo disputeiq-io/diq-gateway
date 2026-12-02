@@ -5,7 +5,7 @@ Edge API gateway handling JWT tenant resolution, per-tenant rate limiting, layer
 - **Default Port**: `8080`
 - **Proxied & Gateway API Endpoints**:
   - `GET /api/v1/session`: Active authenticated tenant session metadata.
-  - `/api/v1/disputes/**`: Dispute filing, listing, case state transitions (`PATCH /api/v1/disputes/{caseId}/state`), and event queries.
+  - `/api/v1/disputes/**`: Dispute filing, listing (`GET /api/v1/disputes`, forwarding pagination and filter query parameters), case state transitions (`PATCH /api/v1/disputes/{caseId}/state`), and event queries.
   - `/api/v1/documents/**`, `/api/v1/knowledge/**`, `/api/v1/tenants/**`, `/api/v1/simulator/**`.
   - `/api/v1/notifications/**`: Timeline, DLQ inspection/replay, and live SSE (`GET /api/v1/notifications/stream`).
   - `/api/v1/agent/**`: LangGraph4j triage, golden evals, and SSE Case Copilot streaming (`POST /api/v1/agent/chat/stream`).

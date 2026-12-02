@@ -8,6 +8,7 @@ import io.disputeiq.platform.web.CorrelationHeaders;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Map;
@@ -45,6 +46,7 @@ class GatewaySecurityAndRoutingTest {
     private static HttpServer backendServer;
     private static final AtomicReference<HttpHeaders> LAST_BACKEND_HEADERS =
             new AtomicReference<>();
+    private static final AtomicReference<String> LAST_DISPUTE_QUERY = new AtomicReference<>();
     private static final AtomicInteger BACKEND_POST_COUNT = new AtomicInteger();
     private static final AtomicBoolean FAIL_NEXT_POST = new AtomicBoolean(false);
 
@@ -59,6 +61,7 @@ class GatewaySecurityAndRoutingTest {
                     HttpHeaders captured = new HttpHeaders();
                     exchange.getRequestHeaders().forEach(captured::addAll);
                     LAST_BACKEND_HEADERS.set(captured);
+                    LAST_DISPUTE_QUERY.set(exchange.getRequestURI().getRawQuery());
 
                     byte[] responseBytes;
                     int status;
@@ -188,9 +191,12 @@ class GatewaySecurityAndRoutingTest {
                     exchange.getResponseHeaders().add("Content-Type", "application/json");
                     exchange.sendResponseHeaders(
                             "POST".equalsIgnoreCase(exchange.getRequestMethod())
-                                            && exchange.getRequestURI()
-                                                    .getPath()
-                                                    .endsWith("/triage")
+                                            && (exchange.getRequestURI()
+                                                            .getPath()
+                                                            .endsWith("/triage")
+                                                    || exchange.getRequestURI()
+                                                            .getPath()
+                                                            .endsWith("/review"))
                                     ? 201
                                     : 200,
                             responseBytes.length);
@@ -500,6 +506,49 @@ class GatewaySecurityAndRoutingTest {
                         String.class);
         assertThat(simulatorStorm.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(simulatorStorm.getBody()).contains("\"distinctCaseIdsObserved\":5");
+    }
+
+    @Test
+    void forwardsDisputeListQueryParametersAndAgentReviewStatus() {
+        LAST_DISPUTE_QUERY.set("sentinel-not-cleared");
+        ResponseEntity<String> filteredList =
+                restTemplate.exchange(
+                        URI.create(
+                                "/api/v1/disputes?limit=10&state=FILED&q=Acme%20Co&cursor=abc_123"),
+                        HttpMethod.GET,
+                        bearerEntity("token-alpha"),
+                        String.class);
+        assertThat(filteredList.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(LAST_DISPUTE_QUERY.get())
+                .isEqualTo("limit=10&state=FILED&q=Acme%20Co&cursor=abc_123");
+        assertThat(LAST_BACKEND_HEADERS.get().getFirst(CorrelationHeaders.TENANT_ID))
+                .isEqualTo(ALPHA_TENANT);
+
+        LAST_DISPUTE_QUERY.set("sentinel-not-cleared");
+        ResponseEntity<String> unfilteredList =
+                restTemplate.exchange(
+                        "/api/v1/disputes",
+                        HttpMethod.GET,
+                        bearerEntity("token-alpha"),
+                        String.class);
+        assertThat(unfilteredList.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(LAST_DISPUTE_QUERY.get()).isNull();
+        assertThat(LAST_BACKEND_HEADERS.get().getFirst(CorrelationHeaders.TENANT_ID))
+                .isEqualTo(ALPHA_TENANT);
+
+        HttpHeaders reviewHeaders = new HttpHeaders();
+        reviewHeaders.setBearerAuth("token-alpha");
+        reviewHeaders.setContentType(MediaType.APPLICATION_JSON);
+        reviewHeaders.set(CorrelationHeaders.TENANT_ID, SPOOFED_TENANT);
+        ResponseEntity<String> agentReview =
+                restTemplate.exchange(
+                        "/api/v1/agent/recommendations/rec-1/review",
+                        HttpMethod.POST,
+                        new HttpEntity<>("{\"decision\":\"APPROVED\"}", reviewHeaders),
+                        String.class);
+        assertThat(agentReview.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(LAST_BACKEND_HEADERS.get().getFirst(CorrelationHeaders.TENANT_ID))
+                .isEqualTo(ALPHA_TENANT);
     }
 
     @Test

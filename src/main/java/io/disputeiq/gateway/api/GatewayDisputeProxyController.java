@@ -9,6 +9,7 @@ import io.disputeiq.platform.idempotency.RequestFingerprint;
 import io.disputeiq.platform.tenancy.TenantContext;
 import io.disputeiq.platform.tenancy.TenantId;
 import io.disputeiq.platform.web.CorrelationHeaders;
+import jakarta.servlet.http.HttpServletRequest;
 import java.net.URI;
 import java.time.Clock;
 import java.time.Duration;
@@ -51,9 +52,11 @@ public class GatewayDisputeProxyController {
     @GetMapping(
             produces = {MediaType.APPLICATION_JSON_VALUE, MediaType.APPLICATION_PROBLEM_JSON_VALUE})
     public ResponseEntity<String> listDisputes(
+            HttpServletRequest request,
             @RequestHeader(value = CorrelationHeaders.TRACEPARENT, required = false)
                     String traceparent) {
-        return RestClientDisputeBackend.toResponseEntity(disputeBackend.listDisputes(traceparent));
+        return RestClientDisputeBackend.toResponseEntity(
+                disputeBackend.listDisputes(request.getQueryString(), traceparent));
     }
 
     @GetMapping(
