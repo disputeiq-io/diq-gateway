@@ -1,6 +1,10 @@
 package io.disputeiq.gateway.api;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.disputeiq.gateway.application.DisputeBackendPort;
+import io.disputeiq.gateway.infrastructure.JwtRoleExtractor;
 import io.disputeiq.gateway.infrastructure.RestClientDisputeBackend;
 import io.disputeiq.platform.idempotency.IdempotencyKey;
 import io.disputeiq.platform.idempotency.IdempotencyRecord;
@@ -13,11 +17,15 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.net.URI;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.Locale;
+import java.util.Set;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -37,16 +45,24 @@ public class GatewayDisputeProxyController {
 
     private static final Duration IN_FLIGHT_LEASE = Duration.ofSeconds(30);
     private static final Duration COMPLETED_TTL = Duration.ofHours(24);
+    private static final Set<String> TERMINAL_SETTLEMENT_STATES = Set.of("WON", "LOST", "EXPIRED");
+    private static final Set<String> SUPERVISOR_ROLES =
+            Set.of("TEAM_LEAD", "TENANT_ADMIN", "PLATFORM_OPERATOR");
 
     private final DisputeBackendPort disputeBackend;
     private final IdempotencyStore idempotencyStore;
     private final Clock clock;
+    private final ObjectMapper objectMapper;
 
     public GatewayDisputeProxyController(
-            DisputeBackendPort disputeBackend, IdempotencyStore idempotencyStore, Clock clock) {
+            DisputeBackendPort disputeBackend,
+            IdempotencyStore idempotencyStore,
+            Clock clock,
+            ObjectMapper objectMapper) {
         this.disputeBackend = disputeBackend;
         this.idempotencyStore = idempotencyStore;
         this.clock = clock;
+        this.objectMapper = objectMapper;
     }
 
     @GetMapping(
@@ -141,13 +157,38 @@ public class GatewayDisputeProxyController {
             path = "/{caseId}/state",
             consumes = MediaType.APPLICATION_JSON_VALUE,
             produces = {MediaType.APPLICATION_JSON_VALUE, MediaType.APPLICATION_PROBLEM_JSON_VALUE})
-    public ResponseEntity<String> transitionState(
+    public ResponseEntity<?> transitionState(
             @PathVariable String caseId,
             @RequestBody String requestBody,
+            @AuthenticationPrincipal Jwt jwt,
             @RequestHeader(value = CorrelationHeaders.TRACEPARENT, required = false)
                     String traceparent) {
+        String targetState = extractTargetState(requestBody);
+        if (targetState != null) {
+            String normalizedState = targetState.trim().toUpperCase(Locale.ROOT);
+            if (TERMINAL_SETTLEMENT_STATES.contains(normalizedState)
+                    && !JwtRoleExtractor.hasAnyRole(jwt, SUPERVISOR_ROLES)) {
+                return problemResponse(
+                        HttpStatus.FORBIDDEN,
+                        "https://disputeiq.io/errors/insufficient-role",
+                        "Insufficient Role Permissions",
+                        "Transitioning a dispute to "
+                                + normalizedState
+                                + " requires TEAM_LEAD or TENANT_ADMIN role");
+            }
+        }
         return RestClientDisputeBackend.toResponseEntity(
                 disputeBackend.transitionState(caseId, requestBody, traceparent));
+    }
+
+    private String extractTargetState(String requestBody) {
+        try {
+            JsonNode root = objectMapper.readTree(requestBody);
+            JsonNode targetNode = root.path("targetState");
+            return targetNode.isTextual() ? targetNode.asText() : null;
+        } catch (JsonProcessingException ex) {
+            return null;
+        }
     }
 
     private ResponseEntity<String> executeAndRecord(

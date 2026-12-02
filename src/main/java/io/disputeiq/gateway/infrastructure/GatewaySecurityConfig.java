@@ -6,6 +6,7 @@ import io.disputeiq.platform.idempotency.InMemoryIdempotencyStore;
 import io.disputeiq.platform.ratelimit.TenantRateLimiter;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -49,12 +50,34 @@ public class GatewaySecurityConfig {
                 switch (token) {
                     case "dev-token-alpha" ->
                             buildLocalJwt(
-                                    token, "analyst.alpha@issuer-alpha.example", ALPHA_TENANT);
+                                    token,
+                                    "analyst.alpha@issuer-alpha.example",
+                                    ALPHA_TENANT,
+                                    List.of("TEAM_LEAD", "DISPUTE_ANALYST"));
+                    case "dev-token-alpha-analyst" ->
+                            buildLocalJwt(
+                                    token,
+                                    "analyst.junior@issuer-alpha.example",
+                                    ALPHA_TENANT,
+                                    List.of("DISPUTE_ANALYST"));
                     case "dev-token-beta" ->
-                            buildLocalJwt(token, "analyst.beta@acquirer-beta.example", BETA_TENANT);
+                            buildLocalJwt(
+                                    token,
+                                    "analyst.beta@acquirer-beta.example",
+                                    BETA_TENANT,
+                                    List.of("TEAM_LEAD", "DISPUTE_ANALYST"));
+                    case "dev-token-beta-analyst" ->
+                            buildLocalJwt(
+                                    token,
+                                    "analyst.junior@acquirer-beta.example",
+                                    BETA_TENANT,
+                                    List.of("DISPUTE_ANALYST"));
                     case "dev-token-simulator" ->
                             buildLocalJwt(
-                                    token, "network-simulator@issuer-alpha.example", ALPHA_TENANT);
+                                    token,
+                                    "network-simulator@issuer-alpha.example",
+                                    ALPHA_TENANT,
+                                    List.of("PLATFORM_OPERATOR", "TEAM_LEAD", "DISPUTE_ANALYST"));
                     default -> remoteDecoder.decode(token);
                 };
     }
@@ -89,11 +112,19 @@ public class GatewaySecurityConfig {
                 .build();
     }
 
-    private static Jwt buildLocalJwt(String tokenValue, String subject, String tenantId) {
+    private static Jwt buildLocalJwt(
+            String tokenValue, String subject, String tenantId, List<String> roles) {
         return Jwt.withTokenValue(tokenValue)
                 .header("alg", "none")
                 .subject(subject)
-                .claims(claims -> claims.putAll(Map.of("tenant_id", tenantId)))
+                .claims(
+                        claims ->
+                                claims.putAll(
+                                        Map.of(
+                                                "tenant_id",
+                                                tenantId,
+                                                "realm_access",
+                                                Map.of("roles", List.copyOf(roles)))))
                 .issuedAt(Instant.now())
                 .expiresAt(Instant.now().plusSeconds(3600))
                 .build();
