@@ -544,7 +544,9 @@ class GatewaySecurityAndRoutingTest {
                 restTemplate.exchange(
                         "/api/v1/agent/recommendations/rec-1/review",
                         HttpMethod.POST,
-                        new HttpEntity<>("{\"decision\":\"APPROVED\"}", reviewHeaders),
+                        new HttpEntity<>(
+                                "{\"targetState\":\"RESPONDED\",\"finalDraft\":\"Edited representment draft\"}",
+                                reviewHeaders),
                         String.class);
         assertThat(agentReview.getStatusCode()).isEqualTo(HttpStatus.CREATED);
         assertThat(LAST_BACKEND_HEADERS.get().getFirst(CorrelationHeaders.TENANT_ID))
