@@ -2,6 +2,7 @@ package io.disputeiq.gateway;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.disputeiq.gateway.api.GatewayDisputeProxyController;
 import io.disputeiq.gateway.application.DisputeBackendPort;
 import io.disputeiq.gateway.infrastructure.GatewayProperties;
@@ -13,11 +14,16 @@ import io.disputeiq.platform.tenancy.TenantContext;
 import io.disputeiq.platform.tenancy.TenantId;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.client.RestClient;
 
 class GatewayDisputeProxyControllerTest {
@@ -56,7 +62,8 @@ class GatewayDisputeProxyControllerTest {
                     public void release(TenantId tenantId, IdempotencyKey key) {}
                 };
         GatewayDisputeProxyController controller =
-                new GatewayDisputeProxyController(backend, noopStore, Clock.systemUTC());
+                new GatewayDisputeProxyController(
+                        backend, noopStore, Clock.systemUTC(), new ObjectMapper());
 
         MockHttpServletRequest req = new MockHttpServletRequest("GET", "/api/v1/disputes");
         req.setQueryString("q=100%");
@@ -68,5 +75,122 @@ class GatewayDisputeProxyControllerTest {
         assertThat(response.getBody()).isInstanceOf(ProblemDetail.class);
         ProblemDetail problem = (ProblemDetail) response.getBody();
         assertThat(problem.getTitle()).isEqualTo("Invalid Query String");
+    }
+
+    @Test
+    void transitionStateFailsClosedOnNonTextualOrInvalidJsonAndEnforcesSupervisorRoles() {
+        AtomicInteger backendCalls = new AtomicInteger();
+        DisputeBackendPort stubBackend =
+                new DisputeBackendPort() {
+                    @Override
+                    public BackendResponse listDisputes(String rawQuery, String traceparent) {
+                        throw new UnsupportedOperationException();
+                    }
+
+                    @Override
+                    public BackendResponse getDispute(String caseId, String traceparent) {
+                        throw new UnsupportedOperationException();
+                    }
+
+                    @Override
+                    public BackendResponse listCaseEvents(String caseId, String traceparent) {
+                        throw new UnsupportedOperationException();
+                    }
+
+                    @Override
+                    public BackendResponse fileDispute(
+                            String requestBody, String idempotencyKey, String traceparent) {
+                        throw new UnsupportedOperationException();
+                    }
+
+                    @Override
+                    public BackendResponse transitionState(
+                            String caseId, String requestBody, String traceparent) {
+                        backendCalls.incrementAndGet();
+                        return new BackendResponse(200, "application/json", "{\"ok\":true}");
+                    }
+                };
+        IdempotencyStore noopStore =
+                new IdempotencyStore() {
+                    @Override
+                    public ClaimResult tryClaim(
+                            TenantId tenantId,
+                            IdempotencyKey key,
+                            String fingerprint,
+                            Duration lease) {
+                        throw new UnsupportedOperationException();
+                    }
+
+                    @Override
+                    public void complete(
+                            TenantId tenantId,
+                            IdempotencyKey key,
+                            IdempotencyRecord record,
+                            Duration ttl) {}
+
+                    @Override
+                    public void release(TenantId tenantId, IdempotencyKey key) {}
+                };
+        GatewayDisputeProxyController controller =
+                new GatewayDisputeProxyController(
+                        stubBackend, noopStore, Clock.systemUTC(), new ObjectMapper());
+
+        Jwt analystJwt =
+                Jwt.withTokenValue("tok")
+                        .header("alg", "none")
+                        .subject("analyst")
+                        .claim("realm_access", Map.of("roles", List.of("DISPUTE_ANALYST")))
+                        .issuedAt(Instant.now())
+                        .expiresAt(Instant.now().plusSeconds(60))
+                        .build();
+        Jwt leadJwt =
+                Jwt.withTokenValue("tok-lead")
+                        .header("alg", "none")
+                        .subject("lead")
+                        .claim("realm_access", Map.of("roles", List.of("TEAM_LEAD")))
+                        .issuedAt(Instant.now())
+                        .expiresAt(Instant.now().plusSeconds(60))
+                        .build();
+
+        for (String invalidPayload :
+                List.of(
+                        "{\"targetState\": 6}",
+                        "{\"targetState\": null}",
+                        "{bad-json",
+                        "{}",
+                        "{\"targetState\": \"   \"}")) {
+            ResponseEntity<?> invalid =
+                    controller.transitionState("case-1", invalidPayload, leadJwt, null);
+            assertThat(invalid.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+            assertThat(invalid.getBody()).isInstanceOf(ProblemDetail.class);
+            ProblemDetail problem = (ProblemDetail) invalid.getBody();
+            assertThat(problem.getTitle()).isEqualTo("Invalid State Transition Request");
+            assertThat(problem.getDetail()).isEqualTo("targetState must be a non-blank string");
+            assertThat(problem.getType().toString())
+                    .isEqualTo("https://disputeiq.io/errors/invalid-state-transition");
+        }
+        assertThat(backendCalls.get()).isZero();
+
+        ResponseEntity<?> expiredDenied =
+                controller.transitionState(
+                        "case-1", "{\"targetState\":\" expired \"}", analystJwt, null);
+        assertThat(expiredDenied.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        ProblemDetail deniedProblem = (ProblemDetail) expiredDenied.getBody();
+        assertThat(deniedProblem).isNotNull();
+        assertThat(deniedProblem.getDetail())
+                .isEqualTo(
+                        "Transitioning a dispute to EXPIRED requires TEAM_LEAD, TENANT_ADMIN, or PLATFORM_OPERATOR role");
+        assertThat(backendCalls.get()).isZero();
+
+        ResponseEntity<?> nonTerminalAllowed =
+                controller.transitionState(
+                        "case-1", "{\"targetState\":\"ACCEPTED_LIABILITY\"}", analystJwt, null);
+        assertThat(nonTerminalAllowed.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(backendCalls.get()).isEqualTo(1);
+
+        ResponseEntity<?> terminalLeadAllowed =
+                controller.transitionState("case-1", "{\"targetState\":\"WON\"}", leadJwt, null);
+        assertThat(terminalLeadAllowed.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(backendCalls.get()).isEqualTo(2);
     }
 }

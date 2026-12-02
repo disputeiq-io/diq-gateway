@@ -11,6 +11,7 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -250,7 +251,7 @@ class GatewaySecurityAndRoutingTest {
         registry.add(
                 "diq.gateway.simulator-service-url",
                 () -> "http://127.0.0.1:" + backendServer.getAddress().getPort());
-        registry.add("diq.gateway.rate-limit-per-minute", () -> "25");
+        registry.add("diq.gateway.rate-limit-per-minute", () -> "50");
     }
 
     @TestConfiguration
@@ -262,9 +263,33 @@ class GatewaySecurityAndRoutingTest {
             return token ->
                     switch (token) {
                         case "token-alpha" ->
-                                buildJwt("analyst.alpha", Map.of("tenant_id", ALPHA_TENANT));
+                                buildJwt(
+                                        "analyst.alpha",
+                                        Map.of(
+                                                "tenant_id",
+                                                ALPHA_TENANT,
+                                                "realm_access",
+                                                Map.of(
+                                                        "roles",
+                                                        List.of("TEAM_LEAD", "DISPUTE_ANALYST"))));
+                        case "token-alpha-analyst" ->
+                                buildJwt(
+                                        "analyst.junior",
+                                        Map.of(
+                                                "tenant_id",
+                                                ALPHA_TENANT,
+                                                "realm_access",
+                                                Map.of("roles", List.of("DISPUTE_ANALYST"))));
                         case "token-beta" ->
-                                buildJwt("analyst.beta", Map.of("tenant_id", BETA_TENANT));
+                                buildJwt(
+                                        "analyst.beta",
+                                        Map.of(
+                                                "tenant_id",
+                                                BETA_TENANT,
+                                                "realm_access",
+                                                Map.of(
+                                                        "roles",
+                                                        List.of("TEAM_LEAD", "DISPUTE_ANALYST"))));
                         case "token-no-tenant" -> buildJwt("missing-tenant-user", Map.of());
                         case "token-bad-tenant" ->
                                 buildJwt("bad-tenant-user", Map.of("tenant_id", "not-a-uuid"));
@@ -326,6 +351,73 @@ class GatewaySecurityAndRoutingTest {
         assertThat(response.getBody().subject()).isEqualTo("analyst.alpha");
         assertThat(response.getBody().tenantId()).isEqualTo(ALPHA_TENANT);
         assertThat(response.getBody().virtualThreadsActive()).isTrue();
+        assertThat(response.getBody().roles()).containsExactly("TEAM_LEAD", "DISPUTE_ANALYST");
+    }
+
+    @Test
+    void enforcesSupervisorRolesForTerminalSettlementTransitions() {
+        HttpHeaders analystHeaders = new HttpHeaders();
+        analystHeaders.setBearerAuth("token-alpha-analyst");
+        analystHeaders.setContentType(MediaType.APPLICATION_JSON);
+
+        ResponseEntity<ProblemDetail> wonDenied =
+                restTemplate.exchange(
+                        "/api/v1/disputes/c0000001-0000-4000-8000-000000000001/state",
+                        HttpMethod.PATCH,
+                        new HttpEntity<>("{\"targetState\":\"WON\"}", analystHeaders),
+                        ProblemDetail.class);
+        assertThat(wonDenied.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(wonDenied.getBody()).isNotNull();
+        assertThat(wonDenied.getBody().getTitle()).isEqualTo("Insufficient Role Permissions");
+        assertThat(wonDenied.getBody().getDetail())
+                .isEqualTo(
+                        "Transitioning a dispute to WON requires TEAM_LEAD, TENANT_ADMIN, or PLATFORM_OPERATOR role");
+
+        LAST_BACKEND_HEADERS.set(null);
+        for (String invalidPayload :
+                List.of("{\"targetState\": 6}", "{\"targetState\": null}", "{bad-json", "{}")) {
+            ResponseEntity<ProblemDetail> badTransition =
+                    restTemplate.exchange(
+                            "/api/v1/disputes/c0000001-0000-4000-8000-000000000001/state",
+                            HttpMethod.PATCH,
+                            new HttpEntity<>(invalidPayload, analystHeaders),
+                            ProblemDetail.class);
+            assertThat(badTransition.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+            assertThat(badTransition.getBody()).isNotNull();
+            assertThat(badTransition.getBody().getTitle())
+                    .isEqualTo("Invalid State Transition Request");
+        }
+        assertThat(LAST_BACKEND_HEADERS.get()).isNull();
+
+        ResponseEntity<ProblemDetail> lostDenied =
+                restTemplate.exchange(
+                        "/api/v1/disputes/c0000001-0000-4000-8000-000000000001/state",
+                        HttpMethod.PATCH,
+                        new HttpEntity<>("{\"targetState\":\"LOST\"}", analystHeaders),
+                        ProblemDetail.class);
+        assertThat(lostDenied.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(lostDenied.getBody()).isNotNull();
+        assertThat(lostDenied.getBody().getTitle()).isEqualTo("Insufficient Role Permissions");
+
+        ResponseEntity<String> nonTerminalAllowed =
+                restTemplate.exchange(
+                        "/api/v1/disputes/c0000001-0000-4000-8000-000000000001/state",
+                        HttpMethod.PATCH,
+                        new HttpEntity<>(
+                                "{\"targetState\":\"EVIDENCE_COLLECTION\"}", analystHeaders),
+                        String.class);
+        assertThat(nonTerminalAllowed.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        HttpHeaders leadHeaders = new HttpHeaders();
+        leadHeaders.setBearerAuth("token-alpha");
+        leadHeaders.setContentType(MediaType.APPLICATION_JSON);
+        ResponseEntity<String> leadWonAllowed =
+                restTemplate.exchange(
+                        "/api/v1/disputes/c0000001-0000-4000-8000-000000000001/state",
+                        HttpMethod.PATCH,
+                        new HttpEntity<>("{\"targetState\":\"WON\"}", leadHeaders),
+                        String.class);
+        assertThat(leadWonAllowed.getStatusCode()).isEqualTo(HttpStatus.OK);
     }
 
     @Test
@@ -581,9 +673,9 @@ class GatewaySecurityAndRoutingTest {
         assertThat(retried.getHeaders().getFirst(CorrelationHeaders.IDEMPOTENT_REPLAYED))
                 .isEqualTo("false");
 
-        // Exhaust tenant Beta's 25-req/min rate limit and assert 429 Too Many Requests.
+        // Exhaust tenant Beta's 50-req/min rate limit and assert 429 Too Many Requests.
         HttpStatus lastStatus = HttpStatus.OK;
-        for (int i = 0; i < 30; i++) {
+        for (int i = 0; i < 55; i++) {
             ResponseEntity<String> res =
                     restTemplate.exchange(
                             "/api/v1/disputes",

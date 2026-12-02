@@ -1,6 +1,7 @@
 package io.disputeiq.gateway.api;
 
 import io.disputeiq.gateway.domain.GatewaySession;
+import io.disputeiq.gateway.infrastructure.JwtRoleExtractor;
 import io.disputeiq.platform.tenancy.TenantContext;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -17,6 +18,9 @@ public class SessionController {
     public GatewaySession currentSession(@AuthenticationPrincipal Jwt jwt) {
         String subject = jwt != null ? jwt.getSubject() : "unknown";
         return new GatewaySession(
-                subject, TenantContext.require().toString(), Thread.currentThread().isVirtual());
+                subject,
+                TenantContext.require().toString(),
+                Thread.currentThread().isVirtual(),
+                JwtRoleExtractor.extractRoles(jwt));
     }
 }
