@@ -251,7 +251,7 @@ class GatewaySecurityAndRoutingTest {
         registry.add(
                 "diq.gateway.simulator-service-url",
                 () -> "http://127.0.0.1:" + backendServer.getAddress().getPort());
-        registry.add("diq.gateway.rate-limit-per-minute", () -> "25");
+        registry.add("diq.gateway.rate-limit-per-minute", () -> "50");
     }
 
     @TestConfiguration
@@ -369,7 +369,25 @@ class GatewaySecurityAndRoutingTest {
         assertThat(wonDenied.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(wonDenied.getBody()).isNotNull();
         assertThat(wonDenied.getBody().getTitle()).isEqualTo("Insufficient Role Permissions");
-        assertThat(wonDenied.getBody().getDetail()).contains("WON");
+        assertThat(wonDenied.getBody().getDetail())
+                .isEqualTo(
+                        "Transitioning a dispute to WON requires TEAM_LEAD, TENANT_ADMIN, or PLATFORM_OPERATOR role");
+
+        LAST_BACKEND_HEADERS.set(null);
+        for (String invalidPayload :
+                List.of("{\"targetState\": 6}", "{\"targetState\": null}", "{bad-json", "{}")) {
+            ResponseEntity<ProblemDetail> badTransition =
+                    restTemplate.exchange(
+                            "/api/v1/disputes/c0000001-0000-4000-8000-000000000001/state",
+                            HttpMethod.PATCH,
+                            new HttpEntity<>(invalidPayload, analystHeaders),
+                            ProblemDetail.class);
+            assertThat(badTransition.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+            assertThat(badTransition.getBody()).isNotNull();
+            assertThat(badTransition.getBody().getTitle())
+                    .isEqualTo("Invalid State Transition Request");
+        }
+        assertThat(LAST_BACKEND_HEADERS.get()).isNull();
 
         ResponseEntity<ProblemDetail> lostDenied =
                 restTemplate.exchange(
@@ -655,9 +673,9 @@ class GatewaySecurityAndRoutingTest {
         assertThat(retried.getHeaders().getFirst(CorrelationHeaders.IDEMPOTENT_REPLAYED))
                 .isEqualTo("false");
 
-        // Exhaust tenant Beta's 25-req/min rate limit and assert 429 Too Many Requests.
+        // Exhaust tenant Beta's 50-req/min rate limit and assert 429 Too Many Requests.
         HttpStatus lastStatus = HttpStatus.OK;
-        for (int i = 0; i < 30; i++) {
+        for (int i = 0; i < 55; i++) {
             ResponseEntity<String> res =
                     restTemplate.exchange(
                             "/api/v1/disputes",

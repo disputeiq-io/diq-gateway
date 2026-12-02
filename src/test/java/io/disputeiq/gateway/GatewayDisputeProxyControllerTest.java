@@ -17,6 +17,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -77,7 +78,8 @@ class GatewayDisputeProxyControllerTest {
     }
 
     @Test
-    void transitionStateBlocksTerminalStatesForAnalystAndForwardsMalformedJsonOrSupervisor() {
+    void transitionStateFailsClosedOnNonTextualOrInvalidJsonAndEnforcesSupervisorRoles() {
+        AtomicInteger backendCalls = new AtomicInteger();
         DisputeBackendPort stubBackend =
                 new DisputeBackendPort() {
                     @Override
@@ -104,12 +106,8 @@ class GatewayDisputeProxyControllerTest {
                     @Override
                     public BackendResponse transitionState(
                             String caseId, String requestBody, String traceparent) {
-                        return new BackendResponse(
-                                requestBody.contains("{") && !requestBody.contains("broken")
-                                        ? 200
-                                        : 400,
-                                "application/json",
-                                "{\"ok\":true}");
+                        backendCalls.incrementAndGet();
+                        return new BackendResponse(200, "application/json", "{\"ok\":true}");
                     }
                 };
         IdempotencyStore noopStore =
@@ -145,18 +143,54 @@ class GatewayDisputeProxyControllerTest {
                         .issuedAt(Instant.now())
                         .expiresAt(Instant.now().plusSeconds(60))
                         .build();
+        Jwt leadJwt =
+                Jwt.withTokenValue("tok-lead")
+                        .header("alg", "none")
+                        .subject("lead")
+                        .claim("realm_access", Map.of("roles", List.of("TEAM_LEAD")))
+                        .issuedAt(Instant.now())
+                        .expiresAt(Instant.now().plusSeconds(60))
+                        .build();
+
+        for (String invalidPayload :
+                List.of(
+                        "{\"targetState\": 6}",
+                        "{\"targetState\": null}",
+                        "{bad-json",
+                        "{}",
+                        "{\"targetState\": \"   \"}")) {
+            ResponseEntity<?> invalid =
+                    controller.transitionState("case-1", invalidPayload, leadJwt, null);
+            assertThat(invalid.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+            assertThat(invalid.getBody()).isInstanceOf(ProblemDetail.class);
+            ProblemDetail problem = (ProblemDetail) invalid.getBody();
+            assertThat(problem.getTitle()).isEqualTo("Invalid State Transition Request");
+            assertThat(problem.getDetail()).isEqualTo("targetState must be a non-blank string");
+            assertThat(problem.getType().toString())
+                    .isEqualTo("https://disputeiq.io/errors/invalid-state-transition");
+        }
+        assertThat(backendCalls.get()).isZero();
 
         ResponseEntity<?> expiredDenied =
                 controller.transitionState(
                         "case-1", "{\"targetState\":\" expired \"}", analystJwt, null);
         assertThat(expiredDenied.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        ProblemDetail deniedProblem = (ProblemDetail) expiredDenied.getBody();
+        assertThat(deniedProblem).isNotNull();
+        assertThat(deniedProblem.getDetail())
+                .isEqualTo(
+                        "Transitioning a dispute to EXPIRED requires TEAM_LEAD, TENANT_ADMIN, or PLATFORM_OPERATOR role");
+        assertThat(backendCalls.get()).isZero();
 
-        ResponseEntity<?> malformedForwarded =
-                controller.transitionState("case-1", "{broken", analystJwt, null);
-        assertThat(malformedForwarded.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        ResponseEntity<?> nonTerminalAllowed =
+                controller.transitionState(
+                        "case-1", "{\"targetState\":\"ACCEPTED_LIABILITY\"}", analystJwt, null);
+        assertThat(nonTerminalAllowed.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(backendCalls.get()).isEqualTo(1);
 
-        ResponseEntity<?> missingTargetStateForwarded =
-                controller.transitionState("case-1", "{\"other\":\"value\"}", analystJwt, null);
-        assertThat(missingTargetStateForwarded.getStatusCode()).isEqualTo(HttpStatus.OK);
+        ResponseEntity<?> terminalLeadAllowed =
+                controller.transitionState("case-1", "{\"targetState\":\"WON\"}", leadJwt, null);
+        assertThat(terminalLeadAllowed.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(backendCalls.get()).isEqualTo(2);
     }
 }

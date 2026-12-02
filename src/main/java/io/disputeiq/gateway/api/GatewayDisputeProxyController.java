@@ -163,29 +163,40 @@ public class GatewayDisputeProxyController {
             @AuthenticationPrincipal Jwt jwt,
             @RequestHeader(value = CorrelationHeaders.TRACEPARENT, required = false)
                     String traceparent) {
-        String targetState = extractTargetState(requestBody);
-        if (targetState != null) {
-            String normalizedState = targetState.trim().toUpperCase(Locale.ROOT);
-            if (TERMINAL_SETTLEMENT_STATES.contains(normalizedState)
-                    && !JwtRoleExtractor.hasAnyRole(jwt, SUPERVISOR_ROLES)) {
-                return problemResponse(
-                        HttpStatus.FORBIDDEN,
-                        "https://disputeiq.io/errors/insufficient-role",
-                        "Insufficient Role Permissions",
-                        "Transitioning a dispute to "
-                                + normalizedState
-                                + " requires TEAM_LEAD or TENANT_ADMIN role");
-            }
+        String normalizedState = parseNormalizedTargetState(requestBody);
+        if (normalizedState == null) {
+            return problemResponse(
+                    HttpStatus.BAD_REQUEST,
+                    "https://disputeiq.io/errors/invalid-state-transition",
+                    "Invalid State Transition Request",
+                    "targetState must be a non-blank string");
+        }
+        if (TERMINAL_SETTLEMENT_STATES.contains(normalizedState)
+                && !JwtRoleExtractor.hasAnyRole(jwt, SUPERVISOR_ROLES)) {
+            return problemResponse(
+                    HttpStatus.FORBIDDEN,
+                    "https://disputeiq.io/errors/insufficient-role",
+                    "Insufficient Role Permissions",
+                    "Transitioning a dispute to "
+                            + normalizedState
+                            + " requires TEAM_LEAD, TENANT_ADMIN, or PLATFORM_OPERATOR role");
         }
         return RestClientDisputeBackend.toResponseEntity(
                 disputeBackend.transitionState(caseId, requestBody, traceparent));
     }
 
-    private String extractTargetState(String requestBody) {
+    private String parseNormalizedTargetState(String requestBody) {
         try {
             JsonNode root = objectMapper.readTree(requestBody);
+            if (root == null) {
+                return null;
+            }
             JsonNode targetNode = root.path("targetState");
-            return targetNode.isTextual() ? targetNode.asText() : null;
+            if (!targetNode.isTextual()) {
+                return null;
+            }
+            String trimmed = targetNode.asText().trim();
+            return trimmed.isEmpty() ? null : trimmed.toUpperCase(Locale.ROOT);
         } catch (JsonProcessingException ex) {
             return null;
         }
