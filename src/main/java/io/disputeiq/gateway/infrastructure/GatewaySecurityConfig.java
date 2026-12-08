@@ -27,6 +27,7 @@ public class GatewaySecurityConfig {
 
     private static final String ALPHA_TENANT = "11111111-1111-1111-1111-111111111111";
     private static final String BETA_TENANT = "22222222-2222-2222-2222-222222222222";
+    private static final String QA_E2E_TENANT = "33333333-3333-3333-3333-333333333333";
 
     @Bean
     public IdempotencyStore idempotencyStore(Clock clock) {
@@ -77,6 +78,12 @@ public class GatewaySecurityConfig {
                                     token,
                                     "network-simulator@issuer-alpha.example",
                                     ALPHA_TENANT,
+                                    List.of("PLATFORM_OPERATOR", "TEAM_LEAD", "DISPUTE_ANALYST"));
+                    case "dev-token-e2e" ->
+                            buildLocalJwt(
+                                    token,
+                                    "qa.e2e@sandbox-e2e.example",
+                                    QA_E2E_TENANT,
                                     List.of("PLATFORM_OPERATOR", "TEAM_LEAD", "DISPUTE_ANALYST"));
                     default -> remoteDecoder.decode(token);
                 };

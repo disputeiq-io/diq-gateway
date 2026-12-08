@@ -186,6 +186,17 @@ public class GatewayEvidenceAndNotificationController {
                 downstreamProxy.forwardSimulator("POST", pathAndQuery(request), body, traceparent));
     }
 
+    @GetMapping(
+            path = "/tenants/current",
+            produces = {MediaType.APPLICATION_JSON_VALUE, MediaType.APPLICATION_PROBLEM_JSON_VALUE})
+    public ResponseEntity<String> getCurrentTenant(
+            HttpServletRequest request,
+            @RequestHeader(value = CorrelationHeaders.TRACEPARENT, required = false)
+                    String traceparent) {
+        return RestClientDownstreamProxy.toResponseEntity(
+                downstreamProxy.forwardTenant("GET", pathAndQuery(request), null, traceparent));
+    }
+
     private static String pathAndQuery(HttpServletRequest request) {
         String query = request.getQueryString();
         return (query == null || query.isBlank())

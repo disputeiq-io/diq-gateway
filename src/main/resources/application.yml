@@ -41,4 +41,5 @@ diq:
     agent-service-url: ${DIQ_AGENT_SERVICE_URL:http://localhost:8085}
     notification-service-url: ${DIQ_NOTIFICATION_SERVICE_URL:http://localhost:8086}
     simulator-service-url: ${DIQ_SIMULATOR_SERVICE_URL:http://localhost:8087}
+    tenant-service-url: ${DIQ_TENANT_SERVICE_URL:http://localhost:8081}
     rate-limit-per-minute: ${DIQ_GATEWAY_RATE_LIMIT_PER_MINUTE:2400}
