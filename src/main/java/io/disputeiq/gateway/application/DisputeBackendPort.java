@@ -13,5 +13,11 @@ public interface DisputeBackendPort {
 
     BackendResponse transitionState(String caseId, String requestBody, String traceparent);
 
+    BackendResponse getAnalytics(String traceparent);
+
+    BackendResponse bulkTransition(String requestBody, String traceparent);
+
+    BackendResponse deleteTestData(String traceparent);
+
     record BackendResponse(int statusCode, String contentType, String body) {}
 }

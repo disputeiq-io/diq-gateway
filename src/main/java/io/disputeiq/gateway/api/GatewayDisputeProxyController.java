@@ -26,6 +26,7 @@ import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -48,6 +49,7 @@ public class GatewayDisputeProxyController {
     private static final Set<String> TERMINAL_SETTLEMENT_STATES = Set.of("WON", "LOST", "EXPIRED");
     private static final Set<String> SUPERVISOR_ROLES =
             Set.of("TEAM_LEAD", "TENANT_ADMIN", "PLATFORM_OPERATOR");
+    private static final Set<String> PLATFORM_OPERATOR_ROLES = Set.of("PLATFORM_OPERATOR");
 
     private final DisputeBackendPort disputeBackend;
     private final IdempotencyStore idempotencyStore;
@@ -81,6 +83,15 @@ public class GatewayDisputeProxyController {
                     "Invalid Query String",
                     "Malformed query parameter encoding");
         }
+    }
+
+    @GetMapping(
+            path = "/analytics",
+            produces = {MediaType.APPLICATION_JSON_VALUE, MediaType.APPLICATION_PROBLEM_JSON_VALUE})
+    public ResponseEntity<String> getAnalytics(
+            @RequestHeader(value = CorrelationHeaders.TRACEPARENT, required = false)
+                    String traceparent) {
+        return RestClientDisputeBackend.toResponseEntity(disputeBackend.getAnalytics(traceparent));
     }
 
     @GetMapping(
@@ -163,6 +174,50 @@ public class GatewayDisputeProxyController {
             @AuthenticationPrincipal Jwt jwt,
             @RequestHeader(value = CorrelationHeaders.TRACEPARENT, required = false)
                     String traceparent) {
+        ResponseEntity<ProblemDetail> rejection = validateStateTransition(requestBody, jwt);
+        if (rejection != null) {
+            return rejection;
+        }
+        return RestClientDisputeBackend.toResponseEntity(
+                disputeBackend.transitionState(caseId, requestBody, traceparent));
+    }
+
+    @PostMapping(
+            path = "/bulk-transition",
+            consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = {MediaType.APPLICATION_JSON_VALUE, MediaType.APPLICATION_PROBLEM_JSON_VALUE})
+    public ResponseEntity<?> bulkTransition(
+            @RequestBody String requestBody,
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestHeader(value = CorrelationHeaders.TRACEPARENT, required = false)
+                    String traceparent) {
+        ResponseEntity<ProblemDetail> rejection = validateStateTransition(requestBody, jwt);
+        if (rejection != null) {
+            return rejection;
+        }
+        return RestClientDisputeBackend.toResponseEntity(
+                disputeBackend.bulkTransition(requestBody, traceparent));
+    }
+
+    @DeleteMapping(
+            path = "/test-data",
+            produces = {MediaType.APPLICATION_JSON_VALUE, MediaType.APPLICATION_PROBLEM_JSON_VALUE})
+    public ResponseEntity<?> deleteTestData(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestHeader(value = CorrelationHeaders.TRACEPARENT, required = false)
+                    String traceparent) {
+        if (!JwtRoleExtractor.hasAnyRole(jwt, PLATFORM_OPERATOR_ROLES)) {
+            return problemResponse(
+                    HttpStatus.FORBIDDEN,
+                    "https://disputeiq.io/errors/insufficient-role",
+                    "Insufficient Role Permissions",
+                    "Deleting test data requires PLATFORM_OPERATOR role");
+        }
+        return RestClientDisputeBackend.toResponseEntity(
+                disputeBackend.deleteTestData(traceparent));
+    }
+
+    private ResponseEntity<ProblemDetail> validateStateTransition(String requestBody, Jwt jwt) {
         String normalizedState = parseNormalizedTargetState(requestBody);
         if (normalizedState == null) {
             return problemResponse(
@@ -181,8 +236,7 @@ public class GatewayDisputeProxyController {
                             + normalizedState
                             + " requires TEAM_LEAD, TENANT_ADMIN, or PLATFORM_OPERATOR role");
         }
-        return RestClientDisputeBackend.toResponseEntity(
-                disputeBackend.transitionState(caseId, requestBody, traceparent));
+        return null;
     }
 
     private String parseNormalizedTargetState(String requestBody) {

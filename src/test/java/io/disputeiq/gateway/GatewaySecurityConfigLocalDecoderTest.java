@@ -51,5 +51,12 @@ class GatewaySecurityConfigLocalDecoderTest {
                 .isEqualTo("11111111-1111-1111-1111-111111111111");
         assertThat(JwtRoleExtractor.extractRoles(simulator))
                 .containsExactly("PLATFORM_OPERATOR", "TEAM_LEAD", "DISPUTE_ANALYST");
+
+        Jwt qaE2e = decoder.decode("dev-token-e2e");
+        assertThat(qaE2e.getSubject()).isEqualTo("qa.e2e@sandbox-e2e.example");
+        assertThat(qaE2e.getClaimAsString("tenant_id"))
+                .isEqualTo("33333333-3333-3333-3333-333333333333");
+        assertThat(JwtRoleExtractor.extractRoles(qaE2e))
+                .containsExactly("PLATFORM_OPERATOR", "TEAM_LEAD", "DISPUTE_ANALYST");
     }
 }

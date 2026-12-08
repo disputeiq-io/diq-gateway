@@ -39,6 +39,7 @@ class GatewayDisputeProxyControllerTest {
                         "http://localhost:8086",
                         "http://localhost:8087",
                         2400);
+        assertThat(props.tenantServiceUrl()).isEqualTo("http://localhost:8081");
         DisputeBackendPort backend = new RestClientDisputeBackend(props, RestClient.builder());
         IdempotencyStore noopStore =
                 new IdempotencyStore() {
@@ -108,6 +109,28 @@ class GatewayDisputeProxyControllerTest {
                             String caseId, String requestBody, String traceparent) {
                         backendCalls.incrementAndGet();
                         return new BackendResponse(200, "application/json", "{\"ok\":true}");
+                    }
+
+                    @Override
+                    public BackendResponse getAnalytics(String traceparent) {
+                        backendCalls.incrementAndGet();
+                        return new BackendResponse(200, "application/json", "{\"totalCases\":5}");
+                    }
+
+                    @Override
+                    public BackendResponse bulkTransition(String requestBody, String traceparent) {
+                        backendCalls.incrementAndGet();
+                        return new BackendResponse(
+                                200, "application/json", "{\"succeeded\":[],\"failed\":[]}");
+                    }
+
+                    @Override
+                    public BackendResponse deleteTestData(String traceparent) {
+                        backendCalls.incrementAndGet();
+                        return new BackendResponse(
+                                200,
+                                "application/json",
+                                "{\"deletedCases\":2,\"deletedEvents\":3}");
                     }
                 };
         IdempotencyStore noopStore =
@@ -192,5 +215,43 @@ class GatewayDisputeProxyControllerTest {
                 controller.transitionState("case-1", "{\"targetState\":\"WON\"}", leadJwt, null);
         assertThat(terminalLeadAllowed.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(backendCalls.get()).isEqualTo(2);
+
+        Jwt operatorJwt =
+                Jwt.withTokenValue("tok-operator")
+                        .header("alg", "none")
+                        .subject("operator")
+                        .claim("realm_access", Map.of("roles", List.of("PLATFORM_OPERATOR")))
+                        .issuedAt(Instant.now())
+                        .expiresAt(Instant.now().plusSeconds(60))
+                        .build();
+
+        ResponseEntity<?> bulkInvalid =
+                controller.bulkTransition("{\"targetState\": null}", leadJwt, null);
+        assertThat(bulkInvalid.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(backendCalls.get()).isEqualTo(2);
+
+        ResponseEntity<?> bulkDenied =
+                controller.bulkTransition(
+                        "{\"caseIds\":[\"c1\"],\"targetState\":\"LOST\"}", analystJwt, null);
+        assertThat(bulkDenied.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(backendCalls.get()).isEqualTo(2);
+
+        ResponseEntity<?> bulkAllowed =
+                controller.bulkTransition(
+                        "{\"caseIds\":[\"c1\"],\"targetState\":\"WON\"}", leadJwt, null);
+        assertThat(bulkAllowed.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(backendCalls.get()).isEqualTo(3);
+
+        ResponseEntity<?> deleteDenied = controller.deleteTestData(leadJwt, null);
+        assertThat(deleteDenied.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(backendCalls.get()).isEqualTo(3);
+
+        ResponseEntity<?> deleteAllowed = controller.deleteTestData(operatorJwt, null);
+        assertThat(deleteAllowed.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(backendCalls.get()).isEqualTo(4);
+
+        ResponseEntity<String> analytics = controller.getAnalytics(null);
+        assertThat(analytics.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(backendCalls.get()).isEqualTo(5);
     }
 }

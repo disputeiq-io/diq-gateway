@@ -106,6 +106,50 @@ public class RestClientDisputeBackend implements DisputeBackendPort {
                 .exchange((req, res) -> toBackendResponse(res));
     }
 
+    @Override
+    public BackendResponse getAnalytics(String traceparent) {
+        String verifiedTenant = TenantContext.require().toString();
+        return restClient
+                .get()
+                .uri("/api/v1/disputes/analytics")
+                .headers(
+                        headers -> {
+                            headers.set(CorrelationHeaders.TENANT_ID, verifiedTenant);
+                            addIfPresent(headers, CorrelationHeaders.TRACEPARENT, traceparent);
+                        })
+                .exchange((req, res) -> toBackendResponse(res));
+    }
+
+    @Override
+    public BackendResponse bulkTransition(String requestBody, String traceparent) {
+        String verifiedTenant = TenantContext.require().toString();
+        return restClient
+                .post()
+                .uri("/api/v1/disputes/bulk-transition")
+                .contentType(MediaType.APPLICATION_JSON)
+                .headers(
+                        headers -> {
+                            headers.set(CorrelationHeaders.TENANT_ID, verifiedTenant);
+                            addIfPresent(headers, CorrelationHeaders.TRACEPARENT, traceparent);
+                        })
+                .body(requestBody)
+                .exchange((req, res) -> toBackendResponse(res));
+    }
+
+    @Override
+    public BackendResponse deleteTestData(String traceparent) {
+        String verifiedTenant = TenantContext.require().toString();
+        return restClient
+                .delete()
+                .uri("/api/v1/disputes/test-data")
+                .headers(
+                        headers -> {
+                            headers.set(CorrelationHeaders.TENANT_ID, verifiedTenant);
+                            addIfPresent(headers, CorrelationHeaders.TRACEPARENT, traceparent);
+                        })
+                .exchange((req, res) -> toBackendResponse(res));
+    }
+
     private static void addIfPresent(
             org.springframework.http.HttpHeaders headers, String name, String value) {
         if (value != null && !value.isBlank()) {

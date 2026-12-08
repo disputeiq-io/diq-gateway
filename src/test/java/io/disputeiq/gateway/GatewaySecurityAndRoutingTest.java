@@ -2,6 +2,7 @@ package io.disputeiq.gateway;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import io.disputeiq.gateway.domain.GatewaySession;
 import io.disputeiq.platform.web.CorrelationHeaders;
@@ -42,6 +43,7 @@ class GatewaySecurityAndRoutingTest {
 
     private static final String ALPHA_TENANT = "11111111-1111-1111-1111-111111111111";
     private static final String BETA_TENANT = "22222222-2222-2222-2222-222222222222";
+    private static final String QA_E2E_TENANT = "33333333-3333-3333-3333-333333333333";
     private static final String SPOOFED_TENANT = "99999999-9999-9999-9999-999999999999";
 
     private static HttpServer backendServer;
@@ -57,45 +59,7 @@ class GatewaySecurityAndRoutingTest {
     static void startMockBackend() throws IOException {
         backendServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         backendServer.createContext(
-                "/api/v1/disputes",
-                exchange -> {
-                    HttpHeaders captured = new HttpHeaders();
-                    exchange.getRequestHeaders().forEach(captured::addAll);
-                    LAST_BACKEND_HEADERS.set(captured);
-                    LAST_DISPUTE_QUERY.set(exchange.getRequestURI().getRawQuery());
-
-                    byte[] responseBytes;
-                    int status;
-                    if ("POST".equalsIgnoreCase(exchange.getRequestMethod())) {
-                        BACKEND_POST_COUNT.incrementAndGet();
-                        if (FAIL_NEXT_POST.getAndSet(false)) {
-                            status = 503;
-                            responseBytes =
-                                    "{\"title\":\"Upstream Unavailable\"}"
-                                            .getBytes(StandardCharsets.UTF_8);
-                        } else {
-                            status = 201;
-                            responseBytes =
-                                    "{\"id\":\"c0000001-0000-4000-8000-000000000001\",\"state\":\"FILED\"}"
-                                            .getBytes(StandardCharsets.UTF_8);
-                        }
-                    } else if ("PATCH".equalsIgnoreCase(exchange.getRequestMethod())) {
-                        status = 200;
-                        responseBytes =
-                                "{\"id\":\"c0000001-0000-4000-8000-000000000001\",\"state\":\"EVIDENCE_COLLECTION\"}"
-                                        .getBytes(StandardCharsets.UTF_8);
-                    } else {
-                        status = 200;
-                        responseBytes =
-                                "{\"items\":[{\"externalReference\":\"NET-ALPHA-1\"}]}"
-                                        .getBytes(StandardCharsets.UTF_8);
-                    }
-                    exchange.getResponseHeaders().add("Content-Type", "application/json");
-                    exchange.sendResponseHeaders(status, responseBytes.length);
-                    try (OutputStream os = exchange.getResponseBody()) {
-                        os.write(responseBytes);
-                    }
-                });
+                "/api/v1/disputes", GatewaySecurityAndRoutingTest::handleDisputeRequest);
         backendServer.createContext(
                 "/api/v1/documents",
                 exchange -> {
@@ -221,6 +185,24 @@ class GatewaySecurityAndRoutingTest {
                         os.write(responseBytes);
                     }
                 });
+        backendServer.createContext(
+                "/api/v1/tenants",
+                exchange -> {
+                    HttpHeaders captured = new HttpHeaders();
+                    exchange.getRequestHeaders().forEach(captured::addAll);
+                    LAST_BACKEND_HEADERS.set(captured);
+
+                    byte[] responseBytes =
+                            ("{\"id\":\""
+                                            + QA_E2E_TENANT
+                                            + "\",\"slug\":\"qa-e2e\",\"requestsPerMinute\":2400,\"monthlyTokenBudget\":2000000}")
+                                    .getBytes(StandardCharsets.UTF_8);
+                    exchange.getResponseHeaders().add("Content-Type", "application/json");
+                    exchange.sendResponseHeaders(200, responseBytes.length);
+                    try (OutputStream os = exchange.getResponseBody()) {
+                        os.write(responseBytes);
+                    }
+                });
         backendServer.start();
     }
 
@@ -250,6 +232,9 @@ class GatewaySecurityAndRoutingTest {
                 () -> "http://127.0.0.1:" + backendServer.getAddress().getPort());
         registry.add(
                 "diq.gateway.simulator-service-url",
+                () -> "http://127.0.0.1:" + backendServer.getAddress().getPort());
+        registry.add(
+                "diq.gateway.tenant-service-url",
                 () -> "http://127.0.0.1:" + backendServer.getAddress().getPort());
         registry.add("diq.gateway.rate-limit-per-minute", () -> "50");
     }
@@ -290,6 +275,19 @@ class GatewaySecurityAndRoutingTest {
                                                 Map.of(
                                                         "roles",
                                                         List.of("TEAM_LEAD", "DISPUTE_ANALYST"))));
+                        case "token-e2e" ->
+                                buildJwt(
+                                        "qa.e2e@sandbox-e2e.example",
+                                        Map.of(
+                                                "tenant_id",
+                                                QA_E2E_TENANT,
+                                                "realm_access",
+                                                Map.of(
+                                                        "roles",
+                                                        List.of(
+                                                                "PLATFORM_OPERATOR",
+                                                                "TEAM_LEAD",
+                                                                "DISPUTE_ANALYST"))));
                         case "token-no-tenant" -> buildJwt("missing-tenant-user", Map.of());
                         case "token-bad-tenant" ->
                                 buildJwt("bad-tenant-user", Map.of("tenant_id", "not-a-uuid"));
@@ -688,6 +686,176 @@ class GatewaySecurityAndRoutingTest {
             }
         }
         assertThat(lastStatus).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+    }
+
+    @Test
+    void routesAnalyticsBulkTransitionTestDataCleanupTenantCurrentAndAgentHitlRoutes() {
+        HttpHeaders spoofedAlphaHeaders = new HttpHeaders();
+        spoofedAlphaHeaders.setBearerAuth("token-alpha");
+        spoofedAlphaHeaders.setContentType(MediaType.APPLICATION_JSON);
+        spoofedAlphaHeaders.set(CorrelationHeaders.TENANT_ID, SPOOFED_TENANT);
+
+        ResponseEntity<String> analytics =
+                restTemplate.exchange(
+                        "/api/v1/disputes/analytics",
+                        HttpMethod.GET,
+                        new HttpEntity<>(spoofedAlphaHeaders),
+                        String.class);
+        assertThat(analytics.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(analytics.getBody()).contains("\"totalCases\":4");
+        assertThat(LAST_BACKEND_HEADERS.get().getFirst(CorrelationHeaders.TENANT_ID))
+                .isEqualTo(ALPHA_TENANT);
+
+        HttpHeaders analystHeaders = new HttpHeaders();
+        analystHeaders.setBearerAuth("token-alpha-analyst");
+        analystHeaders.setContentType(MediaType.APPLICATION_JSON);
+
+        LAST_BACKEND_HEADERS.set(null);
+        ResponseEntity<ProblemDetail> bulkBadState =
+                restTemplate.exchange(
+                        "/api/v1/disputes/bulk-transition",
+                        HttpMethod.POST,
+                        new HttpEntity<>(
+                                "{\"caseIds\":[\"c1\"],\"targetState\":42}", analystHeaders),
+                        ProblemDetail.class);
+        assertThat(bulkBadState.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(LAST_BACKEND_HEADERS.get()).isNull();
+
+        ResponseEntity<ProblemDetail> bulkAnalystWonDenied =
+                restTemplate.exchange(
+                        "/api/v1/disputes/bulk-transition",
+                        HttpMethod.POST,
+                        new HttpEntity<>(
+                                "{\"caseIds\":[\"c0000001-0000-4000-8000-000000000001\"],\"targetState\":\"WON\"}",
+                                analystHeaders),
+                        ProblemDetail.class);
+        assertThat(bulkAnalystWonDenied.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(LAST_BACKEND_HEADERS.get()).isNull();
+
+        ResponseEntity<String> bulkLeadWonAllowed =
+                restTemplate.exchange(
+                        "/api/v1/disputes/bulk-transition",
+                        HttpMethod.POST,
+                        new HttpEntity<>(
+                                "{\"caseIds\":[\"c0000001-0000-4000-8000-000000000001\"],\"targetState\":\"WON\"}",
+                                spoofedAlphaHeaders),
+                        String.class);
+        assertThat(bulkLeadWonAllowed.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(LAST_BACKEND_HEADERS.get().getFirst(CorrelationHeaders.TENANT_ID))
+                .isEqualTo(ALPHA_TENANT);
+
+        LAST_BACKEND_HEADERS.set(null);
+        ResponseEntity<ProblemDetail> cleanupDeniedForLead =
+                restTemplate.exchange(
+                        "/api/v1/disputes/test-data",
+                        HttpMethod.DELETE,
+                        new HttpEntity<>(spoofedAlphaHeaders),
+                        ProblemDetail.class);
+        assertThat(cleanupDeniedForLead.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(cleanupDeniedForLead.getBody()).isNotNull();
+        assertThat(cleanupDeniedForLead.getBody().getTitle())
+                .isEqualTo("Insufficient Role Permissions");
+        assertThat(LAST_BACKEND_HEADERS.get()).isNull();
+
+        HttpHeaders e2eHeaders = new HttpHeaders();
+        e2eHeaders.setBearerAuth("token-e2e");
+        e2eHeaders.set(CorrelationHeaders.TENANT_ID, SPOOFED_TENANT);
+        ResponseEntity<String> cleanupAllowedForOperator =
+                restTemplate.exchange(
+                        "/api/v1/disputes/test-data",
+                        HttpMethod.DELETE,
+                        new HttpEntity<>(e2eHeaders),
+                        String.class);
+        assertThat(cleanupAllowedForOperator.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(cleanupAllowedForOperator.getBody()).contains("\"deletedCases\":3");
+        assertThat(LAST_BACKEND_HEADERS.get().getFirst(CorrelationHeaders.TENANT_ID))
+                .isEqualTo(QA_E2E_TENANT);
+
+        ResponseEntity<String> currentTenant =
+                restTemplate.exchange(
+                        "/api/v1/tenants/current",
+                        HttpMethod.GET,
+                        new HttpEntity<>(e2eHeaders),
+                        String.class);
+        assertThat(currentTenant.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(currentTenant.getBody()).contains("\"slug\":\"qa-e2e\"");
+        assertThat(LAST_BACKEND_HEADERS.get().getFirst(CorrelationHeaders.TENANT_ID))
+                .isEqualTo(QA_E2E_TENANT);
+
+        ResponseEntity<String> agentAnalytics =
+                restTemplate.exchange(
+                        "/api/v1/agent/analytics",
+                        HttpMethod.GET,
+                        new HttpEntity<>(spoofedAlphaHeaders),
+                        String.class);
+        assertThat(agentAnalytics.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(LAST_BACKEND_HEADERS.get().getFirst(CorrelationHeaders.TENANT_ID))
+                .isEqualTo(ALPHA_TENANT);
+
+        ResponseEntity<String> feedbackCandidates =
+                restTemplate.exchange(
+                        "/api/v1/agent/feedback-candidates",
+                        HttpMethod.GET,
+                        new HttpEntity<>(spoofedAlphaHeaders),
+                        String.class);
+        assertThat(feedbackCandidates.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        ResponseEntity<String> exportCandidates =
+                restTemplate.exchange(
+                        "/api/v1/agent/evals/export-candidates",
+                        HttpMethod.POST,
+                        new HttpEntity<>(e2eHeaders),
+                        String.class);
+        assertThat(exportCandidates.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(LAST_BACKEND_HEADERS.get().getFirst(CorrelationHeaders.TENANT_ID))
+                .isEqualTo(QA_E2E_TENANT);
+
+        ResponseEntity<String> evalsRun =
+                restTemplate.exchange(
+                        "/api/v1/agent/evals/run",
+                        HttpMethod.POST,
+                        new HttpEntity<>("{\"includeReviewedCases\":true}", spoofedAlphaHeaders),
+                        String.class);
+        assertThat(evalsRun.getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
+    private static void handleDisputeRequest(HttpExchange exchange) throws IOException {
+        HttpHeaders captured = new HttpHeaders();
+        exchange.getRequestHeaders().forEach(captured::addAll);
+        LAST_BACKEND_HEADERS.set(captured);
+        LAST_DISPUTE_QUERY.set(exchange.getRequestURI().getRawQuery());
+
+        String method = exchange.getRequestMethod();
+        String path = exchange.getRequestURI().getPath();
+        int status = 200;
+        String payload;
+        if ("DELETE".equalsIgnoreCase(method) && path.endsWith("/test-data")) {
+            payload = "{\"deletedCases\":3,\"deletedEvents\":4}";
+        } else if ("POST".equalsIgnoreCase(method) && path.endsWith("/bulk-transition")) {
+            payload = "{\"succeeded\":[\"c0000001-0000-4000-8000-000000000001\"],\"failed\":[]}";
+        } else if ("POST".equalsIgnoreCase(method)) {
+            BACKEND_POST_COUNT.incrementAndGet();
+            boolean fail = FAIL_NEXT_POST.getAndSet(false);
+            status = fail ? 503 : 201;
+            payload =
+                    fail
+                            ? "{\"title\":\"Upstream Unavailable\"}"
+                            : "{\"id\":\"c0000001-0000-4000-8000-000000000001\",\"state\":\"FILED\"}";
+        } else if ("PATCH".equalsIgnoreCase(method)) {
+            payload =
+                    "{\"id\":\"c0000001-0000-4000-8000-000000000001\",\"state\":\"EVIDENCE_COLLECTION\"}";
+        } else {
+            payload =
+                    path.endsWith("/analytics")
+                            ? "{\"totalCases\":4,\"recoveryRate\":0.75}"
+                            : "{\"items\":[{\"externalReference\":\"NET-ALPHA-1\"}]}";
+        }
+        byte[] responseBytes = payload.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().add("Content-Type", "application/json");
+        exchange.sendResponseHeaders(status, responseBytes.length);
+        try (OutputStream os = exchange.getResponseBody()) {
+            os.write(responseBytes);
+        }
     }
 
     private static HttpEntity<Void> bearerEntity(String token) {

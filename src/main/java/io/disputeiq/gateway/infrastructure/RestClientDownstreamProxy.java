@@ -28,6 +28,7 @@ public class RestClientDownstreamProxy implements DownstreamProxyPort {
     private final RestClient agentClient;
     private final RestClient notificationClient;
     private final RestClient simulatorClient;
+    private final RestClient tenantClient;
     private final String notificationBaseUrl;
     private final String agentBaseUrl;
     private final HttpClient streamingClient;
@@ -38,6 +39,7 @@ public class RestClientDownstreamProxy implements DownstreamProxyPort {
         this.agentClient = builder.baseUrl(properties.agentServiceUrl()).build();
         this.notificationClient = builder.baseUrl(properties.notificationServiceUrl()).build();
         this.simulatorClient = builder.baseUrl(properties.simulatorServiceUrl()).build();
+        this.tenantClient = builder.baseUrl(properties.tenantServiceUrl()).build();
         this.notificationBaseUrl = stripTrailingSlash(properties.notificationServiceUrl());
         this.agentBaseUrl = stripTrailingSlash(properties.agentServiceUrl());
         this.streamingClient =
@@ -76,6 +78,12 @@ public class RestClientDownstreamProxy implements DownstreamProxyPort {
     public ProxyResponse forwardSimulator(
             String method, String pathAndQuery, String body, String traceparent) {
         return forward(simulatorClient, method, pathAndQuery, body, null, traceparent);
+    }
+
+    @Override
+    public ProxyResponse forwardTenant(
+            String method, String pathAndQuery, String body, String traceparent) {
+        return forward(tenantClient, method, pathAndQuery, body, null, traceparent);
     }
 
     @Override
