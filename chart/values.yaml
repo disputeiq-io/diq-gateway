@@ -6,6 +6,14 @@ image:
 service:
   type: ClusterIP
   port: 8080
+securityContext:
+  readOnlyRootFilesystem: true
+probes:
+  startupPath: /actuator/health/liveness
+  livenessPath: /actuator/health/liveness
+  readinessPath: /actuator/health/readiness
+pdb:
+  minAvailable: 1
 resources:
   requests:
     cpu: 100m

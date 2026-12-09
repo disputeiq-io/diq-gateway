@@ -116,7 +116,7 @@ class GatewaySecurityAndRoutingTest {
                     LAST_BACKEND_HEADERS.set(captured);
 
                     byte[] responseBytes =
-                            "{\"items\":[{\"ruleCode\":\"RULE-VISA-10.4-CE30\"}]}"
+                            "{\"items\":[{\"ruleCode\":\"RULE-CN-10.4-CE30\"}]}"
                                     .getBytes(StandardCharsets.UTF_8);
                     exchange.getResponseHeaders().add("Content-Type", "application/json");
                     exchange.sendResponseHeaders(
